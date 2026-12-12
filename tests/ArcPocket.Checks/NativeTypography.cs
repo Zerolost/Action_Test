@@ -12,7 +12,9 @@ internal sealed class NativeTypography : FontManager, IDisposable
 {
   private readonly FontCollection _fonts = new() { SystemFonts = SystemFonts.Default };
   private readonly Dictionary<FontFace, NativeFace> _faces = new(ReferenceEqualityComparer.Instance);
+  private readonly object _gate = new();
   private readonly IntPtr _library;
+  private long _shapeCalls;
   private bool _disposed;
 
   public NativeTypography()
@@ -31,10 +33,10 @@ internal sealed class NativeTypography : FontManager, IDisposable
   }
 
   public TextEngine Engine { get; }
-  public int FaceCount => _faces.Count;
+  public int FaceCount { get { lock (_gate) return _faces.Count; } }
   public override IReadOnlyList<string> FamilyNames => _fonts.FamilyNames;
-  public long ShapeCalls { get; private set; }
-  public long OutlineCalls => _faces.Values.Sum((NativeFace face) => face.OutlineCalls);
+  public long ShapeCalls { get { lock (_gate) return _shapeCalls; } }
+  public long OutlineCalls { get { lock (_gate) return _faces.Values.Sum((NativeFace face) => face.OutlineCalls); } }
 
   public override FontFace? Match(in FontQuery query) => Wrap(_fonts.Match(query));
 
@@ -49,14 +51,18 @@ internal sealed class NativeTypography : FontManager, IDisposable
 
   private FontFace? Wrap(FontFace? face)
   {
-    if (face is null) return null;
-    if (!_faces.TryGetValue(face, out NativeFace? wrapped))
+    lock (_gate)
     {
-      Check.Require(face is OpenTypeFace, $"Unsupported font face {face.GetType().Name}; no synthetic visual fallback permitted");
-      wrapped = new NativeFace((OpenTypeFace)face, _library, this);
-      _faces.Add(face, wrapped);
+      ObjectDisposedException.ThrowIf(_disposed, this);
+      if (face is null) return null;
+      if (!_faces.TryGetValue(face, out NativeFace? wrapped))
+      {
+        Check.Require(face is OpenTypeFace, $"Unsupported font face {face.GetType().Name}; no synthetic visual fallback permitted");
+        wrapped = new NativeFace((OpenTypeFace)face, _library, this);
+        _faces.Add(face, wrapped);
+      }
+      return wrapped;
     }
-    return wrapped;
   }
 
   public void ValidateText(string text)
@@ -73,11 +79,14 @@ internal sealed class NativeTypography : FontManager, IDisposable
 
   public void Dispose()
   {
-    if (_disposed) return;
-    _disposed = true;
-    foreach (NativeFace face in _faces.Values) face.Dispose();
-    _faces.Clear();
-    Native.CheckFt(Native.FT_Done_FreeType(_library), "FT_Done_FreeType");
+    lock (_gate)
+    {
+      if (_disposed) return;
+      _disposed = true;
+      foreach (NativeFace face in _faces.Values) face.Dispose();
+      _faces.Clear();
+      Native.CheckFt(Native.FT_Done_FreeType(_library), "FT_Done_FreeType");
+    }
   }
 
   private sealed class NativeShaper : TextShaper
@@ -85,8 +94,17 @@ internal sealed class NativeTypography : FontManager, IDisposable
     public override ShapedRun Shape(in ShapeRequest request)
     {
       NativeFace face = request.Face as NativeFace ?? throw new CheckFailure("HarfBuzz received a non-native face");
+      lock (face.Owner._gate)
+      {
+        ObjectDisposedException.ThrowIf(face.Owner._disposed, face.Owner);
+        return ShapeCore(request, face);
+      }
+    }
+
+    private static ShapedRun ShapeCore(in ShapeRequest request, NativeFace face)
+    {
       Check.Require(request.Variation.IsDefault, "Variable font axes need an explicit native implementation");
-      face.Owner.ShapeCalls++;
+      face.Owner._shapeCalls++;
       string text = request.Text.ToString();
       IntPtr buffer = Native.hb_buffer_create();
       Check.Require(buffer != IntPtr.Zero, "hb_buffer_create failed");
@@ -171,12 +189,25 @@ internal sealed class NativeTypography : FontManager, IDisposable
 
     public override bool TryGetGlyph(int codePoint, out ushort glyph)
     {
-      uint nativeGlyph = Native.FT_Get_Char_Index(_ftFace, checked((ulong)codePoint));
-      glyph = checked((ushort)nativeGlyph);
-      return glyph != 0;
+      lock (Owner._gate)
+      {
+        ObjectDisposedException.ThrowIf(_disposed || Owner._disposed, this);
+        uint nativeGlyph = Native.FT_Get_Char_Index(_ftFace, checked((ulong)codePoint));
+        glyph = checked((ushort)nativeGlyph);
+        return glyph != 0;
+      }
     }
 
     public override bool GetOutline(ushort glyph, in FontVariation variation, PathBuilder sink, in Matrix3x2 transform)
+    {
+      lock (Owner._gate)
+      {
+        ObjectDisposedException.ThrowIf(_disposed || Owner._disposed, this);
+        return GetOutlineCore(glyph, variation, sink, transform);
+      }
+    }
+
+    private bool GetOutlineCore(ushort glyph, in FontVariation variation, PathBuilder sink, in Matrix3x2 transform)
     {
       Check.Require(variation.IsDefault, "FreeType variation axes are not supported in this acceptance runner");
       OutlineCalls++;
@@ -254,13 +285,16 @@ internal sealed class NativeTypography : FontManager, IDisposable
 
     public void Dispose()
     {
-      if (_disposed) return;
-      _disposed = true;
-      Native.hb_font_destroy(HbFont);
-      Native.hb_face_destroy(_hbFace);
-      Native.hb_blob_destroy(_hbBlob);
-      Native.CheckFt(Native.FT_Done_Face(_ftFace), "FT_Done_Face");
-      _dataHandle.Free();
+      lock (Owner._gate)
+      {
+        if (_disposed) return;
+        _disposed = true;
+        Native.hb_font_destroy(HbFont);
+        Native.hb_face_destroy(_hbFace);
+        Native.hb_blob_destroy(_hbBlob);
+        Native.CheckFt(Native.FT_Done_Face(_ftFace), "FT_Done_Face");
+        _dataHandle.Free();
+      }
     }
   }
 }

@@ -121,6 +121,17 @@ internal static class Program
       host.ClickPoint(point);
       Check.Require(host.Id("page-controls").TextContent.Contains("已点击 2 次", StringComparison.Ordinal), "Disabled button must not alter click count");
     });
+    report.Run("sheet-open-close-and-restore-hit-testing", () =>
+    {
+      host.ClickId("sheet-open");
+      Check.Equal(1, host.All((Element element) => element.GetAttribute("data-slot") == "arc-mobile-sheet-panel").Count, "One open sheet panel");
+      Check.Equal("dialog", host.Slot("arc-mobile-sheet-panel").GetAttribute("role"), "Sheet dialog semantics");
+      host.ClickId("sheet-close");
+      host.Frame(40);
+      Check.Equal(0, host.All((Element element) => element.GetAttribute("data-slot") == "arc-mobile-sheet-panel").Count, "Closed sheet must unmount");
+      host.Go("home", "精选");
+      host.Go("controls", "控件");
+    });
     report.Run("text-field-pointer-focus-physical-keys-and-IME", () =>
     {
       host.ClickId("name-field");

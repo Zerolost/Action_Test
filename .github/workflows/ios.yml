@@ -230,7 +230,7 @@ jobs:
           if missing:
             raise SystemExit(f"Bundle resources are missing: {missing}")
           output = Path("artifacts/ipa").resolve()
-          ipa = output / "ArcPocket-unsigned.ipa"
+          ipa = output / "ArcPocket-1.0.0-unsigned.ipa"
           with tempfile.TemporaryDirectory(prefix="arc-pocket-ipa-") as temporary:
             payload = Path(temporary) / "Payload"
             payload.mkdir()
@@ -263,7 +263,7 @@ jobs:
         with:
           name: ArcPocket-unsigned-ios-arm64
           path: |
-            artifacts/ipa/ArcPocket-unsigned.ipa
+            artifacts/ipa/ArcPocket-1.0.0-unsigned.ipa
             artifacts/ipa/SHA256SUMS
             artifacts/ipa/build.txt
           if-no-files-found: error
