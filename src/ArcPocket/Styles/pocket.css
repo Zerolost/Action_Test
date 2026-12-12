@@ -13,7 +13,7 @@
   min-height: 0;
   box-sizing: border-box;
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
   color: var(--p-ink);
   background: var(--p-bg);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
