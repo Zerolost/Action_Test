@@ -150,7 +150,7 @@ internal sealed class PocketHost : IDisposable
 
   public Element Id(string id) => Find((Element element) => element.Id == id, $"id={id}");
   public Element Slot(string slot) => Find((Element element) => element.GetAttribute("data-slot") == slot, $"slot={slot}");
-  public Element Tab(string label) => Find((Element element) => element.GetAttribute("data-slot") == "arc-mobile-tabbar-item" && element.TextContent == label, $"tab={label}");
+  public Element Tab(string label) => Find((Element element) => element.GetAttribute("data-slot") == "arc-glass-tab-bar-tab" && element.GetAttribute("aria-label") == label, $"tab={label}");
   public static Point Center(Rect rect) => new(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
 
   private bool TryPoint(Element element, bool requireHit, out Point point)
@@ -159,10 +159,12 @@ internal sealed class PocketHost : IDisposable
     Rect clip = element.GetClippingRect();
     point = Center(bounds);
     if (!bounds.IsFinite || bounds.Width <= 0 || bounds.Height <= 0) return false;
+    Rect nav = Slot("arc-glass-tab-bar").GetBoundingClientRect();
     float left = Math.Max(0, Math.Max(bounds.Left, clip.Left));
     float top = Math.Max(0, Math.Max(bounds.Top, clip.Top));
     float right = Math.Min(Width, Math.Min(bounds.Right, clip.Right));
     float bottom = Math.Min(Height, Math.Min(bounds.Bottom, clip.Bottom));
+    if (Id("pocket-scroll").IsInclusiveAncestorOf(element)) bottom = Math.Min(bottom, nav.Top - 4);
     if (right - left < Math.Min(24, bounds.Width) || bottom - top < Math.Min(24, bounds.Height)) return false;
     foreach (float x in new float[] { 0.5f, 0.2f, 0.8f })
     {
@@ -244,7 +246,7 @@ internal sealed class PocketHost : IDisposable
     Check.Equal(1, All((Element element) => element.Id?.StartsWith("page-", StringComparison.Ordinal) == true).Count, "Exactly one page after navigation");
     Id("page-" + page);
     Check.Equal("true", Tab(label).GetAttribute("aria-selected"), "Active tab semantics");
-    Check.Equal(1, All((Element element) => element.GetAttribute("data-slot") == "arc-mobile-tabbar-item" && element.GetAttribute("aria-selected") == "true").Count, "Single selected tab");
+    Check.Equal(1, All((Element element) => element.GetAttribute("data-slot") == "arc-glass-tab-bar-tab" && element.GetAttribute("aria-selected") == "true").Count, "Single selected tab");
   }
 
   public static void TouchTarget(Element element)
@@ -328,8 +330,13 @@ internal sealed class PocketHost : IDisposable
     Check.Require(root.IsFinite && Math.Abs(root.Left) <= 1 && Math.Abs(root.Top) <= 1 && Math.Abs(root.Width - Width) <= 1 && Math.Abs(root.Height - Height) <= 1, $"Shell must fit viewport: {root}");
     Rect scroll = Id("pocket-scroll").GetBoundingClientRect();
     Check.Require(scroll.IsFinite && scroll.Width > 0 && scroll.Height > 0 && scroll.Left >= -1 && scroll.Right <= Width + 1 && scroll.Top >= -1 && scroll.Bottom <= Height + 1, $"Scroll container must be inside viewport: {scroll}");
-    List<Element> tabs = All((Element element) => element.GetAttribute("data-slot") == "arc-mobile-tabbar-item");
-    Check.Equal(4, tabs.Count, "Actual Arc Mobile Tabbar has four buttons");
+    List<Element> tabs = All((Element element) => element.GetAttribute("data-slot") == "arc-glass-tab-bar-tab");
+    Check.Equal(4, tabs.Count, "Official floating GlassTabBar has four buttons");
+    Element bar = Slot("arc-glass-tab-bar");
+    Rect floating = bar.GetBoundingClientRect();
+    Check.Equal("true", bar.GetAttribute("data-compact"), "Floating bottom bar uses compact icon mode");
+    Check.Require(floating.Left >= 12 && floating.Right <= Width - 12 && floating.Bottom <= Height - 8 && floating.Bottom >= Height - 80, $"Bar must float clear of the screen edges: {floating}");
+    Check.Require(scroll.Bottom > floating.Top + 4, "Page must continue underneath the floating bottom bar");
     foreach (Element tab in tabs)
     {
       TouchTarget(tab);

@@ -166,7 +166,9 @@ jobs:
           container = Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", device, bundle, "data"], text=True).strip())
           digests = []
           for page in ("home", "controls", "motion", "theme"):
-            launch = subprocess.check_output(["xcrun", "simctl", "launch", "--terminate-running-process", f"--stdout={evidence / (page + '.stdout.log')}", f"--stderr={evidence / (page + '.stderr.log')}", device, bundle, f"--page={page}"], text=True, timeout=120)
+            launch_environment = dict(os.environ)
+            launch_environment["SIMCTL_CHILD_ARCPOCKET_PAGE"] = page
+            launch = subprocess.check_output(["xcrun", "simctl", "launch", "--terminate-running-process", f"--stdout={evidence / (page + '.stdout.log')}", f"--stderr={evidence / (page + '.stderr.log')}", device, bundle], env=launch_environment, text=True, timeout=120)
             (evidence / f"{page}.launch.txt").write_text(launch)
             marker = container / "Documents" / f"arc-pocket-ready-{page}.txt"
             deadline = time.monotonic() + 120

@@ -38,7 +38,7 @@ public sealed partial class PocketView
             [
               new HoloCard
               {
-                Width = 248, Class = "pocket-holo", Label = "点击翻转 Arc Pocket 卡片",
+                Width = 232, Class = "pocket-holo", Label = "点击翻转 Arc Pocket 卡片",
                 IsFlipped = _flipped,
                 OnFlippedChanged = value => { _flipped = value; Invalidate(); },
                 Front = new Div
@@ -68,7 +68,7 @@ public sealed partial class PocketView
             [
               new VoiceOrb
               {
-                Size = 156, State = _orbPlaying ? VoiceOrbState.Speaking : VoiceOrbState.Idle,
+                Size = 132, State = _orbPlaying ? VoiceOrbState.Speaking : VoiceOrbState.Idle,
                 AutoPlay = false, ShowControls = false, ShowTranscript = false,
                 OutputLevel = _orbPlaying ? 0.55 : 0,
                 MotionLevelOverride = _reduceMotion ? ArcMotionLevel.Reduced : _orbPlaying ? ArcMotionLevel.Full : ArcMotionLevel.Off
@@ -101,7 +101,7 @@ public sealed partial class PocketView
           Children = [AccentOption("violet", "紫罗兰", "#8658ed"), AccentOption("blue", "海蓝", "#3489ef"), AccentOption("green", "薄荷", "#19a78c"), AccentOption("rose", "玫瑰", "#e85d87")]
         }),
       Section("预览", "Button · Badge · ProgressRing",
-        Row(Tag("正在使用", BadgeVariant.Secondary), Tag(_dark ? "Dark" : "Light", BadgeVariant.Outline)),
+        Row(Tag(_dark ? "深色" : "浅色", BadgeVariant.Outline)),
         Row(new ProgressRing { Value = 72, Size = 78, ShowValue = true, Label = "主题预览" },
           Stack(new MobileButton { Label = "主要操作" }, new MobileButton { Label = "次要操作", Variant = MobileButtonVariant.Tinted }))),
       Section("辅助功能", "",

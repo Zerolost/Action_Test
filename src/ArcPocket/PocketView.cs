@@ -99,17 +99,20 @@ public sealed partial class PocketView : Component
           Class = "nav-wrap",
           Children =
           [
-            new Tabbar
+            new GlassTabBar
             {
-              Class = "pocket-nav glass",
-              ActiveId = _page,
-              ActiveIdChanged = Navigate,
-              Items =
+              Class = "pocket-nav",
+              Label = "页面导航",
+              ShowLabels = false,
+              SelectedIndex = _page switch { "controls" => 1, "motion" => 2, "theme" => 3, _ => 0 },
+              OnSelect = (_, tab) => Navigate(tab.Id),
+              ReduceTransparency = _opaque,
+              Tabs =
               [
-                new TabbarItem("home", "精选", ArcIcons.LayoutGrid),
-                new TabbarItem("controls", "控件", ArcIcons.SlidersHorizontal),
-                new TabbarItem("motion", "动效", ArcIcons.Sparkles),
-                new TabbarItem("theme", "主题", ArcIcons.Palette)
+                new GlassTab { Id = "home", Label = "精选", Icon = ArcIcons.LayoutGrid },
+                new GlassTab { Id = "controls", Label = "控件", Icon = ArcIcons.SlidersHorizontal },
+                new GlassTab { Id = "motion", Label = "动效", Icon = ArcIcons.Sparkles },
+                new GlassTab { Id = "theme", Label = "主题", Icon = ArcIcons.Palette }
               ]
             }
           ]
@@ -178,7 +181,7 @@ public sealed partial class PocketView : Component
       new Div
       {
         Class = "section-heading",
-        Children = [Label(title, "section-title"), Label(caption, "component-label")]
+        Children = [Label(title, "section-title")]
       }
     ];
     foreach (Node child in children)

@@ -22,7 +22,7 @@ public sealed partial class PocketView
         Class = "hero glass",
         Children =
         [
-          Row(Label("计数与进度", "section-title"), Tag("Arc", BadgeVariant.Secondary)),
+          Label("计数与进度", "section-title"),
           new Div
           {
             Class = "hero-display",
@@ -33,7 +33,7 @@ public sealed partial class PocketView
                 Class = "hero-number",
                 Children = [Label("计数", "muted"), new AnimatedCounter { Value = _count, Class = "large-counter" }]
               },
-              new ProgressRing { Value = _volume, Size = 100, ShowValue = true, Label = "完成度", Class = "hero-ring" }
+              new ProgressRing { Value = _volume, Size = 82, ShowValue = true, Label = "完成度", Class = "hero-ring" }
             ]
           },
           ActionButton("open-motion", "动画示例", () => Navigate("motion"), MobileButtonVariant.Tinted)
@@ -60,7 +60,7 @@ public sealed partial class PocketView
           Data = _period == "week"
             ? [new ChartDatum("一", 28), new ChartDatum("二", 46), new ChartDatum("三", 38), new ChartDatum("四", 72), new ChartDatum("五", 58), new ChartDatum("六", 86), new ChartDatum("日", 64)]
             : [new ChartDatum("1周", 180), new ChartDatum("2周", 240), new ChartDatum("3周", 195), new ChartDatum("4周", 310)],
-          Height = 162, ShowFrame = false, ShowHeadline = false, ShowAverage = false,
+          Height = 140, ShowFrame = false, ShowHeadline = false, ShowAverage = false,
           ShowLegend = false, ShowYAxis = false, ShowValueLabels = false,
           Class = "pocket-chart"
         }),
@@ -75,7 +75,7 @@ public sealed partial class PocketView
     Children =
     [
       new AwAUI.UI.Svg(icon) { Class = "quick-icon" },
-      Stack(Label(title, "quick-title"), Label(subtitle, "muted tiny"))
+      Label(title, "quick-title")
     ]
   };
 

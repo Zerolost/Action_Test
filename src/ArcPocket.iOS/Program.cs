@@ -18,7 +18,7 @@ public static class Program
   [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(AwAUISceneDelegate))]
   public static void Main(string[] args)
   {
-    string initialPage = "home";
+    string initialPage = Environment.GetEnvironmentVariable("ARCPOCKET_PAGE") ?? "home";
     foreach (string argument in args)
     {
       if (argument.StartsWith("--page=", StringComparison.Ordinal))
