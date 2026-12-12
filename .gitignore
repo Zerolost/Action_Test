@@ -1,0 +1,9 @@
+bin/
+obj/
+vendor/
+artifacts/
+else/
+.DS_Store
+*.ipa
+*.p12
+*.mobileprovision

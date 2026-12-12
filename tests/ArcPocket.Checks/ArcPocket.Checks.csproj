@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>ArcPocket.Checks</RootNamespace>
+    <ArcPocketRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))</ArcPocketRoot>
+    <AwAUIRoot Condition="'$(AwAUIRoot)' == '' and Exists('$(ArcPocketRoot)/vendor/AwAUI/src/AwAUI.Text/AwAUI.Text.csproj')">$(ArcPocketRoot)/vendor/AwAUI/</AwAUIRoot>
+    <AwAUIRoot Condition="!Exists('$(AwAUIRoot)src/AwAUI.Text/AwAUI.Text.csproj') and Exists('$(ArcPocketRoot)/../else/upstream/AwAUI/src/AwAUI.Text/AwAUI.Text.csproj')">$([System.IO.Path]::GetFullPath('$(ArcPocketRoot)/../else/upstream/AwAUI'))/</AwAUIRoot>
+    <AwAArcRoot Condition="!Exists('$(AwAArcRoot)src/AwA.Arc/AwA.Arc.csproj') and Exists('$(ArcPocketRoot)/../else/upstream/AwA.Arc/src/AwA.Arc/AwA.Arc.csproj')">$([System.IO.Path]::GetFullPath('$(ArcPocketRoot)/../else/upstream/AwA.Arc'))/</AwAArcRoot>
+    <AwAUIUseMarkup>false</AwAUIUseMarkup>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ArcPocketRoot)/src/ArcPocket/ArcPocket.csproj" AdditionalProperties="AwAUIRoot=$(AwAUIRoot);AwAArcRoot=$(AwAArcRoot)" />
+    <ProjectReference Include="$(AwAUIRoot)/src/Headless/AwAUI.Headless/AwAUI.Headless.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)/src/AwAUI.Text/AwAUI.Text.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)/src/AwAUI.Render/AwAUI.Render.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)/src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
+    <Content Include="$(AwAUIRoot)/tests/TestFiles/Fonts/NotoSans-Regular.ttf" Link="Fonts/NotoSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

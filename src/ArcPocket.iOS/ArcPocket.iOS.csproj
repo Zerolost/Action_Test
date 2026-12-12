@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-ios</TargetFramework>
+    <TargetPlatformVersion>26.0</TargetPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.zerolost.arcpocket</ApplicationId>
+    <ApplicationTitle>Arc Pocket</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <RootNamespace>ArcPocket.iOS</RootNamespace>
+    <AssemblyName>ArcPocket.iOS</AssemblyName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">
+    <EnableCodeSigning>false</EnableCodeSigning>
+    <CodesignRequireProvisioningProfile>false</CodesignRequireProvisioningProfile>
+    <ArchiveOnBuild>false</ArchiveOnBuild>
+    <BuildIpa>false</BuildIpa>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ArcPocket/ArcPocket.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/Mobile/AwAUI.iOS/AwAUI.iOS.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.Metal/AwAUI.Rhi.Metal.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <BundleResource Include="Resources/*.png" LogicalName="%(Filename)%(Extension)" />
+    <BundleResource Include="../../licenses/*" Link="Licenses/%(Filename)%(Extension)" LogicalName="Licenses/%(Filename)%(Extension)" />
+    <BundleResource Include="../../THIRD-PARTY-NOTICES.md" Link="Licenses/THIRD-PARTY-NOTICES.md" LogicalName="Licenses/THIRD-PARTY-NOTICES.md" />
+    <BundleResource Include="$(AwAArcRoot)src/AwA.Arc.Fonts/Assets/OFL.txt" Link="Licenses/Geist-OFL.txt" LogicalName="Licenses/Geist-OFL.txt" />
+    <BundleResource Include="$(AwAArcRoot)src/AwA.Arc.Fonts/Assets/Silkscreen-OFL.txt" Link="Licenses/Silkscreen-OFL.txt" LogicalName="Licenses/Silkscreen-OFL.txt" />
+    <BundleResource Include="$(AwAArcRoot)src/AwA.Arc.Fonts/Assets/VT323-OFL.txt" Link="Licenses/VT323-OFL.txt" LogicalName="Licenses/VT323-OFL.txt" />
+  </ItemGroup>
+</Project>

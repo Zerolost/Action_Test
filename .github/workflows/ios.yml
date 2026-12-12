@@ -1,0 +1,284 @@
+name: iOS unsigned IPA
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15-arm64
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+      APP_PROJECT: src/ArcPocket.iOS/ArcPocket.iOS.csproj
+      APP_BUNDLE_ID: com.zerolost.arcpocket
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout AwAUI
+        uses: actions/checkout@v4
+        with:
+          repository: AwAUI/AwAUI
+          ref: 80aad9806a4aec945eaeee89f03ab298f16c7bd2
+          path: vendor/AwAUI
+          persist-credentials: false
+
+      - name: Checkout AwA.Arc
+        uses: actions/checkout@v4
+        with:
+          repository: AwAUI/AwA.Arc
+          ref: 897543be6296a74373c6e4c71089bf878d220c90
+          path: vendor/AwA.Arc
+          persist-credentials: false
+
+      - name: Verify immutable sources and Apple toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/toolchain artifacts/checks artifacts/simulator
+          test "$(git -C vendor/AwAUI rev-parse HEAD)" = 80aad9806a4aec945eaeee89f03ab298f16c7bd2
+          test "$(git -C vendor/AwA.Arc rev-parse HEAD)" = 897543be6296a74373c6e4c71089bf878d220c90
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version | tee artifacts/toolchain/xcode.txt
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.0
+          xcrun --sdk iphonesimulator --show-sdk-version | tee artifacts/toolchain/simulator-sdk.txt
+
+      - name: Install pinned SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.100
+            11.0.100
+
+      - name: Install pinned iOS workload set
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          dotnet workload install ios
+          dotnet --info > artifacts/toolchain/dotnet.txt
+          dotnet workload --info > artifacts/toolchain/workloads.txt
+          test -d "$DOTNET_ROOT/packs/Microsoft.iOS.Sdk.net10.0_26.0/26.0.11017"
+
+      - name: Install native font validation libraries
+        run: brew install harfbuzz freetype
+
+      - name: Build headless checks
+        run: |
+          set -euo pipefail
+          dotnet build tests/ArcPocket.Checks -c Release -f net10.0 \
+            -bl:artifacts/checks/build.binlog 2>&1 | tee artifacts/checks/build.log
+
+      - name: Run headless checks with real fonts
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/ArcPocket.Checks -c Release -f net10.0 --no-build \
+            -- --output artifacts/checks 2>&1 | tee artifacts/checks/run.log
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("artifacts/checks")
+          if not list(root.rglob("*.json")) or not list(root.rglob("*.png")):
+            raise SystemExit("Checks must produce JSON and PNG evidence")
+          PY
+
+      - name: Build ARM64 iOS Simulator app
+        run: |
+          set -euo pipefail
+          dotnet build "$APP_PROJECT" -c Debug -f net10.0-ios -r iossimulator-arm64 \
+            -p:CodesignRequireProvisioningProfile=false \
+            -bl:artifacts/simulator/build.binlog 2>&1 | tee artifacts/simulator/build.log
+
+      - name: Boot iPhone Simulator with iOS 26.0
+        id: simulator
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          def runtimes():
+            result = subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "--json"], text=True)
+            Path("artifacts/simulator/runtimes.json").write_text(result)
+            return [item for item in json.loads(result)["runtimes"] if item.get("isAvailable") and item.get("version", "").startswith("26.0") and ".iOS-" in item["identifier"]]
+          available = runtimes()
+          if not available:
+            subprocess.run(["xcodebuild", "-downloadPlatform", "iOS", "-buildVersion", "26.0", "-architectureVariant", "arm64"], check=True, timeout=1200)
+            available = runtimes()
+          if not available:
+            raise SystemExit("iOS 26.0 simulator runtime is unavailable; smoke cannot be skipped")
+          runtime = available[0]["identifier"]
+          device_type = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
+          device = subprocess.check_output(["xcrun", "simctl", "create", "Arc Pocket Smoke", device_type, runtime], text=True).strip()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write(f"udid={device}\n")
+          Path("artifacts/simulator/device.txt").write_text(f"{device}\n{runtime}\n{device_type}\n")
+          subprocess.run(["xcrun", "simctl", "boot", device], check=True, timeout=120)
+          subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=300)
+          PY
+
+      - name: Install launch and screenshot every demo page
+        timeout-minutes: 15
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import struct
+          import subprocess
+          import time
+          from pathlib import Path
+          device = os.environ["SIMULATOR_UDID"]
+          bundle = os.environ["APP_BUNDLE_ID"]
+          evidence = Path("artifacts/simulator").resolve()
+          app = Path("src/ArcPocket.iOS/bin/Debug/net10.0-ios/iossimulator-arm64/ArcPocket.iOS.app").resolve()
+          if not app.is_dir():
+            raise SystemExit(f"Simulator bundle not found: {app}")
+          subprocess.run(["xcrun", "simctl", "install", device, str(app)], check=True, timeout=120)
+          container = Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", device, bundle, "data"], text=True).strip())
+          digests = []
+          for page in ("home", "controls", "motion", "theme"):
+            launch = subprocess.check_output(["xcrun", "simctl", "launch", "--terminate-running-process", f"--stdout={evidence / (page + '.stdout.log')}", f"--stderr={evidence / (page + '.stderr.log')}", device, bundle, f"--page={page}"], text=True, timeout=120)
+            (evidence / f"{page}.launch.txt").write_text(launch)
+            marker = container / "Documents" / f"arc-pocket-ready-{page}.txt"
+            deadline = time.monotonic() + 120
+            while not marker.is_file() and time.monotonic() < deadline:
+              time.sleep(0.25)
+            if not marker.is_file():
+              raise SystemExit(f"No presented frame for {page}; see simulator logs")
+            signal = marker.read_text()
+            if f"ARCPOCKET_READY page={page} renderer=" not in signal:
+              raise SystemExit(f"Unexpected first-frame signal for {page}")
+            (evidence / f"{page}.ready.txt").write_text(signal)
+            time.sleep(2)
+            processes = subprocess.check_output(["xcrun", "simctl", "spawn", device, "launchctl", "list"], text=True)
+            (evidence / f"{page}.processes.txt").write_text(processes)
+            running = any(bundle in line and line.split()[0].isdigit() and int(line.split()[0]) > 0 for line in processes.splitlines())
+            if not running:
+              raise SystemExit(f"App exited after rendering {page}")
+            image = evidence / f"{page}.png"
+            subprocess.run(["xcrun", "simctl", "io", device, "screenshot", str(image)], check=True, timeout=60)
+            png = image.read_bytes()
+            if png[:8] != b"\x89PNG\r\n\x1a\n" or len(png) < 5000:
+              raise SystemExit(f"Invalid screenshot for {page}")
+            width, height = struct.unpack(">II", png[16:24])
+            if width < 300 or height < 600:
+              raise SystemExit(f"Unexpected screenshot dimensions for {page}: {width}x{height}")
+            digests.append(hashlib.sha256(png).hexdigest())
+          if len(set(digests)) != 4:
+            raise SystemExit("Demo pages produced identical screenshots")
+          PY
+
+      - name: Publish unsigned ARM64 iPhone app
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/publish artifacts/ipa
+          dotnet publish "$APP_PROJECT" -c Release -f net10.0-ios -r ios-arm64 \
+            -p:EnableCodeSigning=false \
+            -p:CodesignRequireProvisioningProfile=false \
+            -p:ArchiveOnBuild=false -p:BuildIpa=false \
+            -o "$GITHUB_WORKSPACE/artifacts/publish" \
+            -bl:artifacts/ipa/publish.binlog 2>&1 | tee artifacts/ipa/publish.log
+
+      - name: Package unsigned Payload IPA and SHA256
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import plistlib
+          import subprocess
+          import tempfile
+          import zipfile
+          from pathlib import Path
+          roots = [Path("artifacts/publish"), Path("src/ArcPocket.iOS/bin/Release/net10.0-ios/ios-arm64")]
+          candidates = [app for root in roots for app in root.rglob("ArcPocket.iOS.app") if app.is_dir()]
+          if not candidates:
+            raise SystemExit("Release ios-arm64 publish did not produce an app bundle")
+          app = max(candidates, key=lambda path: path.stat().st_mtime).resolve()
+          info = plistlib.loads((app / "Info.plist").read_bytes())
+          if info.get("CFBundleIdentifier") != os.environ["APP_BUNDLE_ID"] or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]:
+            raise SystemExit("Publish output is not the requested device app")
+          executable = app / info["CFBundleExecutable"]
+          architectures = subprocess.check_output(["xcrun", "lipo", "-archs", str(executable)], text=True).strip()
+          if architectures != "arm64":
+            raise SystemExit(f"Unexpected device architecture: {architectures}")
+          signature = subprocess.run(["codesign", "-d", str(app)], capture_output=True, text=True)
+          if signature.returncode == 0 or (app / "_CodeSignature").exists() or (app / "embedded.mobileprovision").exists():
+            raise SystemExit("Device app must be unsigned and contain no provisioning profile")
+          required = ["AppIcon.png", "Icon-60@2x.png", "Icon-60@3x.png", "Icon-76.png", "Icon-76@2x.png", "Icon-83.5@2x.png", "Licenses/AwAUI-LICENSE.txt", "Licenses/AwA.Arc-LICENSE.txt", "Licenses/AwA.Arc-THIRD-PARTY-NOTICES.md", "Licenses/THIRD-PARTY-NOTICES.md", "Licenses/Geist-OFL.txt", "Licenses/Silkscreen-OFL.txt", "Licenses/VT323-OFL.txt"]
+          missing = [name for name in required if not (app / name).is_file()]
+          if missing:
+            raise SystemExit(f"Bundle resources are missing: {missing}")
+          output = Path("artifacts/ipa").resolve()
+          ipa = output / "ArcPocket-unsigned.ipa"
+          with tempfile.TemporaryDirectory(prefix="arc-pocket-ipa-") as temporary:
+            payload = Path(temporary) / "Payload"
+            payload.mkdir()
+            subprocess.run(["ditto", str(app), str(payload / "ArcPocket.iOS.app")], check=True)
+            subprocess.run(["/usr/bin/zip", "-q", "-r", "-y", str(ipa), "Payload"], cwd=temporary, check=True)
+          with zipfile.ZipFile(ipa) as archive:
+            names = archive.namelist()
+            if archive.testzip() is not None or not all(name.startswith("Payload/") for name in names):
+              raise SystemExit("Invalid IPA archive structure")
+            if "Payload/ArcPocket.iOS.app/Info.plist" not in names:
+              raise SystemExit("IPA is missing its application bundle")
+          digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+          (output / "SHA256SUMS").write_text(f"{digest}  {ipa.name}\n")
+          (output / "build.txt").write_text(f"app={app.name}\narchitecture={architectures}\napplication={info['CFBundleIdentifier']}\nsigned=false\n")
+          print(f"{ipa.name} SHA256 {digest}")
+          PY
+
+      - name: Collect simulator diagnostics
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          mkdir -p artifacts/simulator
+          xcrun simctl spawn "$SIMULATOR_UDID" log show --last 15m --style compact \
+            --predicate 'process == "ArcPocket.iOS"' > artifacts/simulator/system.log 2>&1 || true
+          xcrun simctl shutdown "$SIMULATOR_UDID" || true
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArcPocket-unsigned-ios-arm64
+          path: |
+            artifacts/ipa/ArcPocket-unsigned.ipa
+            artifacts/ipa/SHA256SUMS
+            artifacts/ipa/build.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload checks screenshots and build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArcPocket-build-evidence
+          path: |
+            artifacts/checks
+            artifacts/simulator
+            artifacts/toolchain
+            artifacts/ipa/publish.log
+            artifacts/ipa/publish.binlog
+          if-no-files-found: warn
+          retention-days: 14

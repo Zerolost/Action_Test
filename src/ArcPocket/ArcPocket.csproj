@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>ArcPocket</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI/AwAUI.csproj" />
+    <ProjectReference Include="$(AwAArcRoot)src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="$(AwAArcRoot)src/AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="$(AwAArcRoot)src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj" />
+    <ProjectReference Include="$(AwAArcRoot)src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
+    <ProjectReference Include="$(AwAArcRoot)src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Styles/pocket.css" LogicalName="ArcPocket.Styles.pocket.css" />
+  </ItemGroup>
+</Project>
