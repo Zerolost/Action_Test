@@ -60,6 +60,14 @@ jobs:
           test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.0
           xcrun --sdk iphonesimulator --show-sdk-version | tee artifacts/toolchain/simulator-sdk.txt
 
+      - name: Add explicit Metal archive compatibility switch
+        run: |
+          set -euo pipefail
+          git -C vendor/AwAUI apply --check ../../patches/metal-virtual-archive.patch
+          git -C vendor/AwAUI apply ../../patches/metal-virtual-archive.patch
+          git -C vendor/AwAUI diff > artifacts/toolchain/awaui-compatibility.diff
+          shasum -a 256 patches/metal-virtual-archive.patch > artifacts/toolchain/awaui-compatibility.sha256
+
       - name: Install pinned SDKs
         uses: actions/setup-dotnet@v4
         with:
@@ -138,6 +146,7 @@ jobs:
         timeout-minutes: 15
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          SIMCTL_CHILD_AWAUI_METAL_DISABLE_BINARY_ARCHIVE: '1'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -166,8 +175,8 @@ jobs:
             if not marker.is_file():
               raise SystemExit(f"No presented frame for {page}; see simulator logs")
             signal = marker.read_text()
-            if f"ARCPOCKET_READY page={page} renderer=" not in signal:
-              raise SystemExit(f"Unexpected first-frame signal for {page}")
+            if f"ARCPOCKET_READY page={page} renderer=GPU (Metal)" not in signal:
+              raise SystemExit(f"No active Metal-rendered first frame for {page}: {signal}")
             (evidence / f"{page}.ready.txt").write_text(signal)
             time.sleep(2)
             processes = subprocess.check_output(["xcrun", "simctl", "spawn", device, "launchctl", "list"], text=True)

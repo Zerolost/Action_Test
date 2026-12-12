@@ -1,0 +1,11 @@
+diff --git a/src/Rhi/AwAUI.Rhi.Metal/MetalDevice.cs b/src/Rhi/AwAUI.Rhi.Metal/MetalDevice.cs
+--- a/src/Rhi/AwAUI.Rhi.Metal/MetalDevice.cs
++++ b/src/Rhi/AwAUI.Rhi.Metal/MetalDevice.cs
+@@ -244,6 +244,7 @@
+         archiveArray = IntPtr.Zero;
+         archivePath = null;
+         loadedFromDisk = false;
++        if (Environment.GetEnvironmentVariable("AWAUI_METAL_DISABLE_BINARY_ARCHIVE") == "1") return;
+         try
+         {
+             var descCls = TryClass("MTLBinaryArchiveDescriptor");
