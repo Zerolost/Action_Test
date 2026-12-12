@@ -3,6 +3,8 @@ using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwA.Arc.Special;
+using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
@@ -30,6 +32,9 @@ public sealed partial class PocketView : Component
   private string _accent = "violet";
   private string _period = "week";
   private readonly Ref<Element> _scroll = new();
+  private readonly Ref<Element> _header = new();
+  private readonly Ref<Element> _navigation = new();
+  private Thickness _insets;
 
   public PocketView(string initialPage = "home")
   {
@@ -37,6 +42,15 @@ public sealed partial class PocketView : Component
   }
 
   public Action<bool>? AppearanceChanged { get; set; }
+  public Rect HeaderBounds => _header.Current?.GetBoundingClientRect() ?? default;
+  public Rect NavigationBounds => _navigation.Current?.GetBoundingClientRect() ?? default;
+
+  public void SetSafeArea(Thickness insets)
+  {
+    if (_insets == insets) return;
+    _insets = insets;
+    Invalidate();
+  }
 
   protected override void OnMount()
   {
@@ -83,6 +97,7 @@ public sealed partial class PocketView : Component
     {
       Id = "pocket-root",
       Class = "pocket" + (_dark ? " dark" : "") + (_opaque ? " opaque" : "") + (_reduceMotion ? " reduced" : ""),
+      Style = FormattableString.Invariant($"padding: {_insets.Top}px {_insets.Right}px {_insets.Bottom}px {_insets.Left}px;"),
       Children =
       [
         new Div { Class = "ambient ambient-one" },
@@ -96,7 +111,9 @@ public sealed partial class PocketView : Component
         },
         new Div
         {
+          Ref = _navigation,
           Class = "nav-wrap",
+          Style = FormattableString.Invariant($"bottom: {_insets.Bottom + 14}px; left: {_insets.Left + 16}px; right: {_insets.Right + 16}px;"),
           Children =
           [
             new GlassTabBar
@@ -147,6 +164,8 @@ public sealed partial class PocketView : Component
 
   private Node BuildHeader() => new Div
   {
+    Ref = _header,
+    Id = "pocket-header",
     Class = "topbar",
     Children =
     [

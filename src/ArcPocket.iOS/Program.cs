@@ -55,9 +55,17 @@ public static class Program
           {
             return;
           }
+          if (lifetime.MainView is not PocketView view) return;
+          Thickness insets = renderedHost.Window.SafeAreaInsets;
+          Rect header = view.HeaderBounds;
+          Rect navigation = view.NavigationBounds;
+          double height = renderedHost.Window.ClientSize.Height;
+          if (insets.Top <= 0 || header.Height <= 0 || header.Top < insets.Top - 0.5 || navigation.Bottom > height - insets.Bottom - 8) return;
           string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
           Directory.CreateDirectory(documents);
           string signal = $"ARCPOCKET_READY page={initialPage} renderer={renderer.Name}";
+          string safeArea = FormattableString.Invariant($"{{\"top\":{insets.Top},\"bottom\":{insets.Bottom},\"left\":{insets.Left},\"right\":{insets.Right},\"header_top\":{header.Top},\"navigation_bottom\":{navigation.Bottom},\"height\":{height}}}");
+          File.WriteAllText(Path.Combine(documents, $"arc-pocket-safe-{initialPage}.json"), safeArea);
           File.WriteAllText(Path.Combine(documents, $"arc-pocket-ready-{initialPage}.txt"), signal);
           Console.WriteLine(signal);
           reported = true;
@@ -67,6 +75,8 @@ public static class Program
       {
         if (lifetime.MainView is PocketView view)
         {
+          view.SetSafeArea(host.Window.SafeAreaInsets);
+          host.SafeAreaChanged += view.SetSafeArea;
           ISystemBarsService? systemBars = platform.GetService<ISystemBarsService>();
           systemBars?.SetStatusBarStyle(SystemBarStyle.DarkContent);
           view.AppearanceChanged = (bool dark) => systemBars?.SetStatusBarStyle(dark ? SystemBarStyle.LightContent : SystemBarStyle.DarkContent);

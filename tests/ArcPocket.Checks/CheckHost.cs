@@ -97,6 +97,7 @@ internal sealed class PocketHost : IDisposable
   public SoftwareRenderBackend Backend { get; } = new();
   public RenderPipeline Pipeline => Host.Pipeline;
   public UIRoot Root => Host.Root;
+  public PocketView View { get; }
   public int Width { get; }
   public int Height { get; }
 
@@ -114,7 +115,8 @@ internal sealed class PocketHost : IDisposable
       report.Diagnostics.Add(diagnostic.ToString());
       if (diagnostic.Severity == DiagnosticSeverity.Error) _errors.Add(diagnostic.ToString());
     };
-    Host.Mount(new PocketView(page));
+    View = new PocketView(page);
+    Host.Mount(View);
     Frame(30);
   }
 

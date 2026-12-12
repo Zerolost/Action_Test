@@ -152,6 +152,7 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import hashlib
+          import json
           import os
           import struct
           import subprocess
@@ -181,6 +182,11 @@ jobs:
             if f"ARCPOCKET_READY page={page} renderer=GPU (Metal)" not in signal:
               raise SystemExit(f"No active Metal-rendered first frame for {page}: {signal}")
             (evidence / f"{page}.ready.txt").write_text(signal)
+            safe_path = container / "Documents" / f"arc-pocket-safe-{page}.json"
+            safe = json.loads(safe_path.read_text())
+            if safe["top"] < 20 or safe["header_top"] < safe["top"] - 0.5 or safe["navigation_bottom"] > safe["height"] - safe["bottom"] - 8:
+              raise SystemExit(f"Unsafe status or gesture area for {page}: {safe}")
+            (evidence / f"{page}.safe-area.json").write_text(json.dumps(safe, indent=2))
             time.sleep(2)
             processes = subprocess.check_output(["xcrun", "simctl", "spawn", device, "launchctl", "list"], text=True)
             (evidence / f"{page}.processes.txt").write_text(processes)

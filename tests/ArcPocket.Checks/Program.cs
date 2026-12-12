@@ -77,6 +77,24 @@ internal static class Program
   {
     using PocketHost host = new(typography, report);
     report.Run("initial-home-and-real-tabbar", () => host.Layout("home", "精选"));
+    report.Run("native-safe-area-update-and-rotation", () =>
+    {
+      host.View.SetSafeArea(new Thickness(12, 62, 12, 34));
+      host.Frame();
+      Rect header = host.View.HeaderBounds;
+      Rect navigation = host.View.NavigationBounds;
+      Check.Require(header.Top >= 62 && header.Left >= 12 && header.Right <= host.Width - 12, "Header must clear status and side insets");
+      Check.Require(navigation.Bottom <= host.Height - 34 - 8, "Floating bar must clear the home indicator");
+      host.View.SetSafeArea(new Thickness(32, 0, 32, 21));
+      host.Frame();
+      header = host.View.HeaderBounds;
+      navigation = host.View.NavigationBounds;
+      Check.Require(header.Left >= 32 && header.Right <= host.Width - 32, "Header must follow landscape side insets");
+      Check.Require(navigation.Left >= 48 && navigation.Right <= host.Width - 48, "Floating bar must follow landscape side insets");
+      host.View.SetSafeArea(Thickness.Zero);
+      host.Frame();
+      host.Layout("home", "精选");
+    });
     report.Run("repeated-pointer-tab-navigation", () =>
     {
       for (int round = 0; round < 3; round++)
