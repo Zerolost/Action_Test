@@ -139,7 +139,8 @@ jobs:
             output.write(f"udid={device}\n")
           Path("artifacts/simulator/device.txt").write_text(f"{device}\n{runtime}\n{device_type}\n")
           subprocess.run(["xcrun", "simctl", "boot", device], check=True, timeout=120)
-          subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=300)
+          with open("artifacts/simulator/bootstatus.log", "w") as boot_log:
+            subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], stdout=boot_log, stderr=subprocess.STDOUT, check=True, timeout=900)
           PY
 
       - name: Install launch and screenshot every demo page
