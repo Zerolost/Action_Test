@@ -174,6 +174,7 @@ internal static class Program
       double value = double.Parse(host.Slot("arc-mobile-touch-slider-control").GetAttribute("aria-valuenow")!, CultureInfo.InvariantCulture);
       Check.Require(value is >= 77 and <= 79, $"Pointer drag must reach 78, got {value}");
       Check.Require(!host.Slot("arc-mobile-touch-slider-control").HasPointerCapture(1), "Pointer capture must release after drag");
+      host.Reveal(() => host.Find((Element element) => element.GetAttribute("data-slot") == "arc-rating-star" && element.GetAttribute("aria-label") == "5 of 5", "last offscreen rating target"));
       Check.Require(host.Id("pocket-scroll").ScrollController.OffsetY > 0, "Offscreen controls must be reached by actual scrolling");
     });
     report.Run("slider-keyboard-endpoints-and-step", () =>
