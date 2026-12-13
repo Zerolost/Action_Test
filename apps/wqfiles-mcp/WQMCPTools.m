@@ -509,6 +509,7 @@ static NSDictionary<NSString *, id> *WQMCPSearch(NSDictionary<NSString *, id> *a
         WQMCPFail(error, @"A non-empty search string is required.");
         return nil;
     }
+    NSString *query = [rawQuery lowercaseString];
     NSUInteger limit = MIN(100, [arguments[@"limit"] unsignedIntegerValue] ?: 100);
     NSUInteger maxDepth = MIN(32, [arguments[@"max_depth"] unsignedIntegerValue] ?: 16);
     NSUInteger const entryBudget = 10000;
@@ -692,8 +693,8 @@ static NSDictionary<NSString *, id> *WQMCPStatus(NSDictionary<NSString *, id> *a
 
 NSDictionary<NSString *, id> *WQMCPHandleTool(NSString *name, NSDictionary<NSString *, id> *arguments, NSError **error)
 {
-    NSError *localError = nil;
-    NSError **outError = error ?: &localError;
+    NSError *__autoreleasing localError = nil;
+    NSError *__autoreleasing *outError = error ?: &localError;
     if (NSThread.isMainThread) {
         WQMCPFail(outError, @"MCP filesystem calls require a network background thread.");
         return WQMCPErrorResult(*outError);

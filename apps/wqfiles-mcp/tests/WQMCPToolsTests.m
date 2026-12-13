@@ -3,6 +3,7 @@
 #import <sys/stat.h>
 #import <string.h>
 #import <stdio.h>
+#import "../WQMCPTools.h"
 #import "../WQMCPChanges.h"
 #import "../WQAccess.h"
 #import "../WQLaunchServices.h"
