@@ -99,10 +99,16 @@ int main(void)
     check([WQMCPSupportedProtocolVersions() containsObject:@"2025-03-26"], @"retains optional legacy protocol version");
     NSArray *tools = @[];
     BOOL notification = NO;
-    NSDictionary *invalidNotification = WQMCPHandleMessage(@{@"jsonrpc": @"1.0", @"method": @"notifications/initialized"}, tools, nil, &notification);
+    WQMCPToolHandler noOpHandler = ^NSDictionary *(NSString *name, NSDictionary *arguments, NSError **error) {
+        (void)name;
+        (void)arguments;
+        (void)error;
+        return nil;
+    };
+    NSDictionary *invalidNotification = WQMCPHandleMessage(@{@"jsonrpc": @"1.0", @"method": @"notifications/initialized"}, tools, noOpHandler, &notification);
     check(invalidNotification != nil && !notification && [invalidNotification[@"error"][@"code"] integerValue] == -32600,
           @"returns JSON-RPC error for malformed id-less request");
-    NSDictionary *validNotification = WQMCPHandleMessage(@{@"jsonrpc": @"2.0", @"method": @"notifications/initialized"}, tools, nil, &notification);
+    NSDictionary *validNotification = WQMCPHandleMessage(@{@"jsonrpc": @"2.0", @"method": @"notifications/initialized"}, tools, noOpHandler, &notification);
     check(validNotification == nil && notification, @"identifies only valid notifications without responses");
 
     if (failures) return 1;
