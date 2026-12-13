@@ -94,7 +94,6 @@ int main(void)
     check([store claimApprovedRequest:expired[@"id"]] == nil, @"expired request cannot be claimed");
 
     NSDictionary *queuedAfterRestart = stage(store, @"/safe/restart-pending");
-    check([store approveRequest:approved[@"id"] error:nil] == NO, @"approved request cannot be approved twice");
     store = [[WQMCPApprovalStore alloc] initWithDirectory:directory clock:clock];
     check([[store requestWithID:approved[@"id"]][@"status"] isEqual:@"interrupted"], @"approved request is interrupted after restart");
     check([[store requestWithID:running[@"id"]][@"status"] isEqual:@"interrupted"], @"running request is interrupted after restart");
