@@ -167,7 +167,7 @@ BOOL wq_delete(NSString *path, NSString *_Nullable *_Nullable errorText);
 BOOL wq_delete_expecting(NSString *path, NSDictionary<NSString *, NSNumber *> *_Nullable identity,
                          NSString *_Nullable *_Nullable errorText);
 BOOL wq_delete_expecting_version(NSString *path, NSDictionary<NSString *, NSNumber *> *_Nullable identity,
-                                 NSDictionary<NSString *, NSNumber *> *expectedVersion,
+                                 NSDictionary<NSString *, NSNumber *> *_Nullable expectedVersion,
                                  NSString *_Nullable *_Nullable errorText);
 // Deletes a file or a whole folder. Every regular file is backed up first, all
 // into one backup unit (*backupUnit), so Recently Deleted can restore them;
