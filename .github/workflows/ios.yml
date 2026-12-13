@@ -1,4 +1,4 @@
-name: iOS unsigned IPA
+name: iOS app builds and validation
 
 on:
   push:
@@ -26,6 +26,7 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: examples/arc-pocket
     steps:
       - name: Checkout application
         uses: actions/checkout@v4
@@ -37,7 +38,7 @@ jobs:
         with:
           repository: AwAUI/AwAUI
           ref: 80aad9806a4aec945eaeee89f03ab298f16c7bd2
-          path: vendor/AwAUI
+          path: examples/arc-pocket/vendor/AwAUI
           persist-credentials: false
 
       - name: Checkout AwA.Arc
@@ -45,7 +46,7 @@ jobs:
         with:
           repository: AwAUI/AwA.Arc
           ref: 897543be6296a74373c6e4c71089bf878d220c90
-          path: vendor/AwA.Arc
+          path: examples/arc-pocket/vendor/AwA.Arc
           persist-credentials: false
 
       - name: Verify immutable sources and Apple toolchain
@@ -214,7 +215,7 @@ jobs:
             -p:EnableCodeSigning=false \
             -p:CodesignRequireProvisioningProfile=false \
             -p:ArchiveOnBuild=false -p:BuildIpa=false \
-            -o "$GITHUB_WORKSPACE/artifacts/publish" \
+            -o "$GITHUB_WORKSPACE/examples/arc-pocket/artifacts/publish" \
             -bl:artifacts/ipa/publish.binlog 2>&1 | tee artifacts/ipa/publish.log
 
       - name: Package unsigned Payload IPA and SHA256
@@ -281,9 +282,9 @@ jobs:
         with:
           name: ArcPocket-unsigned-ios-arm64
           path: |
-            artifacts/ipa/ArcPocket-1.0.0-unsigned.ipa
-            artifacts/ipa/SHA256SUMS
-            artifacts/ipa/build.txt
+            examples/arc-pocket/artifacts/ipa/ArcPocket-1.0.0-unsigned.ipa
+            examples/arc-pocket/artifacts/ipa/SHA256SUMS
+            examples/arc-pocket/artifacts/ipa/build.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -293,10 +294,51 @@ jobs:
         with:
           name: ArcPocket-build-evidence
           path: |
-            artifacts/checks
-            artifacts/simulator
-            artifacts/toolchain
-            artifacts/ipa/publish.log
-            artifacts/ipa/publish.binlog
+            examples/arc-pocket/artifacts/checks
+            examples/arc-pocket/artifacts/simulator
+            examples/arc-pocket/artifacts/toolchain
+            examples/arc-pocket/artifacts/ipa/publish.log
+            examples/arc-pocket/artifacts/ipa/publish.binlog
+          if-no-files-found: warn
+          retention-days: 14
+
+  wqfiles:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/wqfiles-mcp
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build WQFiles IPA with preflight
+        run: bash ./build.sh
+
+      - name: Hash WQFiles IPA
+        run: shasum -a 256 WQFiles.ipa | tee WQFiles.ipa.sha256
+
+      - name: Upload WQFiles IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WQFiles-ios-arm64
+          path: |
+            apps/wqfiles-mcp/WQFiles.ipa
+            apps/wqfiles-mcp/WQFiles.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload WQFiles preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WQFiles-preflight-evidence
+          path: apps/wqfiles-mcp/.work/tests
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
