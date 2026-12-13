@@ -458,6 +458,7 @@ static BOOL WQMCPActive(NSDictionary *record)
     for (NSDictionary *record in [self.records.allValues copy])
         if ([record[@"status"] isEqualToString:@"pending"] && [record[@"expiresAt"] doubleValue] <= now) [self expireRecord:record];
     NSArray *pending = [self.records.allValues filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *record, NSDictionary *bindings) {
+        (void)bindings;
         return [record[@"status"] isEqualToString:@"pending"] && [self recordForID:record[@"id"]] != nil;
     }]];
     NSArray *sorted = [pending sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
