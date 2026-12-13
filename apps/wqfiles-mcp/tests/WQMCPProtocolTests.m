@@ -42,12 +42,18 @@ int main(void)
         @"params": @{@"name": @"list_directory", @"arguments": @{@"path": @"/tmp"}}}, tools);
     check([called[@"result"][@"structuredContent"][@"path"] isEqual:@"/tmp"], @"dispatches a valid tool call");
     NSDictionary *unknown = handle(@{@"jsonrpc": @"2.0", @"id": @6, @"method": @"tools/call",
-        @"params": @{@"name": @"delete_everything", @"arguments": @{@}}}, tools);
+        @"params": @{@"name": @"delete_everything", @"arguments": @{}}}, tools);
     check([unknown[@"error"][@"code"] integerValue] == -32602, @"rejects unadvertised tools");
     NSDictionary *bad = handle(@{@"jsonrpc": @"1.0", @"id": @7, @"method": @"ping"}, tools);
     check([bad[@"error"][@"code"] integerValue] == -32600, @"rejects invalid JSON-RPC version");
     BOOL notification = NO;
-    NSDictionary *notificationResponse = WQMCPHandleMessage(@{@"jsonrpc": @"2.0", @"method": @"notifications/initialized"}, tools, nil, &notification);
+    WQMCPToolHandler notificationHandler = ^NSDictionary *(NSString *name, NSDictionary *arguments, NSError **error) {
+        (void)name;
+        (void)arguments;
+        (void)error;
+        return nil;
+    };
+    NSDictionary *notificationResponse = WQMCPHandleMessage(@{@"jsonrpc": @"2.0", @"method": @"notifications/initialized"}, tools, notificationHandler, &notification);
     check(notification && notificationResponse == nil, @"acknowledges initialized notification without JSON body");
     NSDictionary *badID = handle(@{@"jsonrpc": @"2.0", @"id": @YES, @"method": @"ping"}, tools);
     check([badID[@"error"][@"code"] integerValue] == -32600, @"rejects boolean request identifiers");
