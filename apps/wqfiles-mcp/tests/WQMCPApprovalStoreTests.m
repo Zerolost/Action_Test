@@ -94,10 +94,15 @@ int main(void)
     check([store claimApprovedRequest:expired[@"id"]] == nil, @"expired request cannot be claimed");
 
     NSDictionary *queuedAfterRestart = stage(store, @"/safe/restart-pending");
+    NSDictionary *approvedForRestart = stage(store, @"/safe/restart-approved");
+    NSDictionary *runningForRestart = stage(store, @"/safe/restart-running");
+    check([store approveRequest:approvedForRestart[@"id"] error:nil], @"fresh approval before restart succeeds");
+    check([store approveRequest:runningForRestart[@"id"] error:nil] && [store claimApprovedRequest:runningForRestart[@"id"]] != nil,
+          @"fresh running request before restart succeeds");
     store = [[WQMCPApprovalStore alloc] initWithDirectory:directory clock:clock];
-    check([[store requestWithID:approved[@"id"]][@"status"] isEqual:@"interrupted"], @"approved request is interrupted after restart");
-    check([[store requestWithID:running[@"id"]][@"status"] isEqual:@"interrupted"], @"running request is interrupted after restart");
-    check([store claimApprovedRequest:approved[@"id"]] == nil, @"restart never automatically reruns approved work");
+    check([[store requestWithID:approvedForRestart[@"id"]][@"status"] isEqual:@"interrupted"], @"approved request is interrupted after restart");
+    check([[store requestWithID:runningForRestart[@"id"]][@"status"] isEqual:@"interrupted"], @"running request is interrupted after restart");
+    check([store claimApprovedRequest:approvedForRestart[@"id"]] == nil, @"restart never automatically reruns approved work");
     check([[store requestWithID:queuedAfterRestart[@"id"]][@"status"] isEqual:@"pending"], @"unapproved pending work survives restart");
 
     NSString *capacityDirectory = testDirectory(@"capacity");
