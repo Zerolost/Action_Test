@@ -1,5 +1,6 @@
 #import "WQMCPUI.h"
 #import "WQMCPApprovalStore.h"
+#import "WQMCPChanges.h"
 #import "WQMCPServer.h"
 #import "WQMCPTools.h"
 #import "WQAccess.h"
