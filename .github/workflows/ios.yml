@@ -307,7 +307,6 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-      WQ_TEST_TIMEOUT: 3600
     defaults:
       run:
         shell: bash
