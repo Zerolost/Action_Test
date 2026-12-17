@@ -393,6 +393,29 @@ BOOL wq_system_areas_reachable(void)
     return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 && wq_worse_query_supported_os();
 }
 
+static BOOL wq_app_group_entitled(void)
+{
+    static BOOL entitled;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+        if (!task) return;
+        CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
+        if (value) {
+            id groups = (__bridge id)value;
+            entitled = [groups isKindOfClass:NSArray.class] && [groups count] > 0;
+            CFRelease(value);
+        }
+        CFRelease(task);
+    });
+    return entitled;
+}
+
+BOOL wq_system_areas_offered(void)
+{
+    return wq_system_areas_reachable() && wq_app_group_entitled();
+}
+
 // What Library looks like when the Caches swap can't be undone, for the Log:
 // the swap marker, the preserved folder and what Caches is now.
 static NSString *wq_cache_state(int library)
@@ -1216,8 +1239,7 @@ static BOOL wq_mutation_open(NSString *path, NSDictionary *expected, WQMutation 
         return NO;
     }
     NSString *parent = path.stringByDeletingLastPathComponent;
-    mutation->parent = WQOpenDirectoryNoLinksFlags(parent, O_SEARCH);
-    if (mutation->parent < 0 && wq_is_denied(errno) && wq_grant(parent)) mutation->parent = WQOpenDirectoryNoLinksFlags(parent, O_SEARCH);
+    mutation->parent = wq_open_directory_flags(parent, O_SEARCH);
     if (mutation->parent >= 0) {
         mutation->fd = WQOpenRegularAt(mutation->parent, path.lastPathComponent.fileSystemRepresentation, flags, 0);
         if (mutation->fd < 0 && wq_is_denied(errno) && wq_grant(path))
@@ -1738,6 +1760,27 @@ NSString *wq_permission_hint(NSString *path, BOOL forWriting)
             owner, st.st_mode & 07777, forWriting ? WQLocalized(@"change") : WQLocalized(@"read"), (int)me, forWriting ? WQLocalized(@"change") : WQLocalized(@"open"));
 }
 
+NSString *wq_write_refusal(NSString *path)
+{
+    NSString *permissionHint = wq_permission_hint(path, YES);
+    if (permissionHint) return permissionHint;
+    if (wq_is_backup_storage_path(path)) return nil;   // the editors refuse those themselves
+    int parent = wq_open_directory_flags(path.stringByDeletingLastPathComponent, O_SEARCH);
+    if (parent < 0) return nil;   // unreadable too: the viewer says why
+    const char *name = path.lastPathComponent.fileSystemRepresentation;
+    // O_RDWR without O_TRUNC, as wq_write_checked opens it: nothing is changed.
+    int fd = WQOpenRegularAt(parent, name, O_RDWR, 0);
+    if (fd < 0 && wq_is_denied(errno) && wq_grant(path)) fd = WQOpenRegularAt(parent, name, O_RDWR, 0);
+    int err = errno;
+    close(parent);
+    if (fd >= 0) { close(fd); return nil; }
+    // Refused, or a read-only volume; anything else (gone, not a regular
+    // file) is for the viewer to report.
+    if (!wq_is_denied(err) && err != EROFS) return nil;
+    wq_log(@"open: %@ opens read-only: writing is refused (%@)", path, wq_errno(err));
+    return wq_errno(err);
+}
+
 NSData *wq_read_range(NSString *path, unsigned long long offset, NSUInteger length, NSString **errorText)
 {
     int fd = wq_open(path, O_RDONLY, 0);
@@ -1877,10 +1920,26 @@ BOOL wq_delete_backup(NSString *path, NSString **errorText)
     return rc == 0;
 }
 
+// Says once per launch that the component walk is refused and folders are
+// opened in one checked call instead (iOS 15, issue #102).
+static void wq_note_single_open(NSString *path, const WQNoLinksReport *report)
+{
+    if (!report->singleOpen) return;
+    static BOOL noted;
+    @synchronized ([NSFileManager class]) {
+        if (noted) return;
+        noted = YES;
+    }
+    wq_log(@"open: walking down to %@ was refused (%@); opening folders in one call, checked against their real path",
+           path, wq_errno(report->walkError));
+}
+
 static int wq_open_directory_flags(NSString *path, int flags)
 {
-    int fd = WQOpenDirectoryNoLinksFlags(path, flags);
-    if (fd < 0 && wq_is_denied(errno) && wq_grant(path)) fd = WQOpenDirectoryNoLinksFlags(path, flags);
+    WQNoLinksReport report;
+    int fd = WQOpenDirectoryNoLinksReport(path, flags, &report);
+    if (fd < 0 && wq_is_denied(errno) && wq_grant(path)) fd = WQOpenDirectoryNoLinksReport(path, flags, &report);
+    if (fd >= 0) wq_note_single_open(path, &report);
     return fd;
 }
 
@@ -2098,7 +2157,7 @@ typedef struct {
 
 static BOOL wq_tree_fail(WQTreeDelete *ctx, NSString *path, NSString *error)
 {
-    ctx->error = [NSString stringWithFormat:@"%@: %@", path.lastPathComponent, error ?: @"failed"];
+    ctx->error = [NSString stringWithFormat:@"%@: %@", path.lastPathComponent, error ?: WQLocalized(@"failed")];
     return NO;
 }
 
@@ -2603,12 +2662,12 @@ NSUInteger wq_move_batch(NSArray<NSString *> *paths, NSArray *identities, NSStri
         BOOL moved = !error && wq_move_expecting(path, destDir, identity, &error);
         if (moved) continue;
         if (!stopped[family]) {
-            stopped[family] = error ?: @"failed";
+            stopped[family] = error ?: WQLocalized(@"failed");
             if (paths.count > 1)
                 wq_log(@"move: %@ did not move (%@); the other files of its database stay too", path, error ?: @"failed");
         }
         failed++;
-        if (!first) first = [NSString stringWithFormat:@"%@: %@", path.lastPathComponent, error ?: @"failed"];
+        if (!first) first = [NSString stringWithFormat:@"%@: %@", path.lastPathComponent, error ?: WQLocalized(@"failed")];
     }
     if (firstError) *firstError = first;
     return failed;
@@ -3988,7 +4047,7 @@ static void wq_measure_stat_entry(int fd, const char *name, NSString *path, unsi
         else noteLimit([path stringByAppendingPathComponent:@(name)], err);
         return;
     }
-    if (S_ISREG(st.st_mode)) *total += (unsigned long long)MAX((off_t)0, st.st_size);
+    if (S_ISREG(st.st_mode)) *total += wq_allocated_size(&st);
     else if (S_ISDIR(st.st_mode)) {
         NSString *child = [NSFileManager.defaultManager stringWithFileSystemRepresentation:name length:strlen(name)];
         if (child) [pending addObject:[path stringByAppendingPathComponent:child]];
@@ -4018,7 +4077,8 @@ static void wq_measure_directory(int fd, NSString *path, WQScanCancellation *can
     struct attrlist wanted = {0};
     wanted.bitmapcount = ATTR_BIT_MAP_COUNT;
     wanted.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE;
-    wanted.fileattr = ATTR_FILE_DATALENGTH;
+    // The space used on disk, not the length: sparse files count as stored (#110).
+    wanted.fileattr = ATTR_FILE_ALLOCSIZE;
     BOOL bulk = YES;
 #ifdef WQ_ACCESS_TESTING
     if (wq_test_measure_without_bulk) bulk = NO;
@@ -4081,7 +4141,7 @@ static void wq_measure_directory(int fd, NSString *path, WQScanCancellation *can
 #endif
             if (!name || !name[0]) { noteLimit(path, entryError ?: EIO); continue; }
             if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-            BOOL sized = (returned.fileattr & ATTR_FILE_DATALENGTH) != 0;
+            BOOL sized = (returned.fileattr & ATTR_FILE_ALLOCSIZE) != 0;
             if (entryError || !typed || (type == kWQObjectRegular && !sized)) {
                 // Not answered in bulk: ask for this entry alone.
                 if (entryError && entryError != ENOENT)
@@ -4379,7 +4439,7 @@ static BOOL wq_remove_entry(int parent, NSString *name, NSString *path, unsigned
             errno = unlinkError;
         }
     }
-    if (rc == 0 && !directory && freed) *freed += (unsigned long long)before.st_size;
+    if (rc == 0 && !directory && freed) *freed += wq_allocated_size(&before);
     if (rc != 0) {
         int err = errno;
         wq_log(@"purge: %@ -> %@ (flags 0x%x, uid %u, mode %o)", path, wq_errno(err),

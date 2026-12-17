@@ -124,7 +124,7 @@ int main(void)
     NSUInteger before = stageCalls;
     NSDictionary *privateStage = runTool(@"stage_change", @{@"operation": @"delete", @"path": [library stringByAppendingPathComponent:@"Preferences/secrets.plist"]});
     check([privateStage[@"isError"] boolValue] && stageCalls == before, @"private write request never reaches staging");
-    NSDictionary *invalidOperation = runTool(@"stage_change", @{@"operation": @"extract_archive", @"path": @"/tmp/a"});
+    NSDictionary *invalidOperation = runTool(@"stage_change", @{@"operation": @"format_disk", @"path": @"/tmp/a"});
     check([invalidOperation[@"isError"] boolValue] && stageCalls == before, @"unsupported operation is not staged");
     NSDictionary *invalidArchive = runTool(@"stage_change", @{@"operation": @"create_archive", @"destination": @"/tmp/out.zip"});
     check([invalidArchive[@"isError"] boolValue] && stageCalls == before, @"archive source is required before staging");

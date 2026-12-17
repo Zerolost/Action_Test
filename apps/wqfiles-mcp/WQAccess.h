@@ -13,6 +13,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The space a file takes on disk, which is what deleting it frees and what
+// iOS Settings counts. A sparse file (a disk image, #110) can be far smaller
+// on disk than its length (st_size); a tiny file still takes a whole block.
+static inline unsigned long long wq_allocated_size(const struct stat *st)
+{
+    return st->st_blocks > 0 ? (unsigned long long)st->st_blocks * 512ULL : 0;
+}
+
 // Log shared with the UI.
 void wq_log(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 
@@ -107,6 +115,12 @@ BOOL wq_copy_to_local(NSString *path, NSString *dest, NSString *_Nullable *_Null
 // When Unix permissions (not the sandbox) keep this app out of `path`: an
 // explanation for the user; nil if the owner and mode allow it.
 NSString *_Nullable wq_permission_hint(NSString *path, BOOL forWriting);
+// Whether a save could open the file for writing, tried the way a save does
+// (in place, through its folder, asking for access when refused) without
+// changing anything. nil when it can; otherwise why not (for the Log, not
+// localized; the owner-only case returns wq_permission_hint). Blocks: call it off
+// the main thread.
+NSString *_Nullable wq_write_refusal(NSString *path);
 
 // Whether the owner, group and mode of `st` let this app (uid, gid and its
 // supplementary groups) read the item; for folders, read and search. The
@@ -261,6 +275,11 @@ void wq_enumerate_invalidate(void);
 // NO on iOS 26: there worse_query can't reach System Data, the system groups
 // or the App Groups parent folder (only the individual containers).
 BOOL wq_system_areas_reachable(void);
+// Whether to offer System Data and System Groups: worse_query reaches them
+// (wq_system_areas_reachable) and can run, which needs an App Group. Without
+// one only hotd0g is used, which never reaches /private/var/containers (#103).
+// Reads the entitlement only, so it is cheap on the main thread.
+BOOL wq_system_areas_offered(void);
 NSArray<NSString *> *_Nullable wq_enumerate(NSString *dir, int64_t maxInode,
                                             WQScanCancellation *_Nullable cancellation,
                                             void (^_Nullable progress)(int64_t done, int64_t total, NSUInteger found));

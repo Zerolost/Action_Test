@@ -21,8 +21,35 @@ class MCPChangeSafetyTests(unittest.TestCase):
         self.assertIn('WQMCPSnapshot(&before)', SOURCE)
         self.assertIn('WQMCPValidateParents(args[@"parents"]', SOURCE)
 
-    def test_cache_cleanup_never_calls_dynamic_recursive_purge(self):
-        self.assertNotIn('wq_purge_contents', SOURCE)
+    def test_hybrid_approach_uses_full_manifest_or_marked_scope(self):
+        self.assertIn('WQMCPFullManifestItemLimit = 200', SOURCE)
+        self.assertIn('WQMCPFullManifestByteLimit = 50ULL * 1024 * 1024', SOURCE)
+        self.assertIn('WQMCPManifestLimitError', SOURCE)
+        self.assertIn('summary[@"approval_mode"] = @"scope"', SOURCE)
+        self.assertIn('summary[@"approval_mode"] = @"full"', SOURCE)
+        self.assertIn('summary[@"scope_complete"] = @(scopeComplete)', SOURCE)
+
+    def test_scope_approval_revalidates_roots_containers_and_destinations(self):
+        scope = SOURCE[SOURCE.index('static BOOL WQMCPVerifyScope'):SOURCE.index('static BOOL WQMCPPathMatches')]
+        self.assertIn('WQMCPValidateParents', scope)
+        self.assertIn('WQMCPContainer(container[@"container"], container[@"bundle_id"])', scope)
+        self.assertIn('wq_identity_for_stat(&st)', scope)
+        self.assertIn('errno != ENOENT', scope)
+
+    def test_full_capability_operations_are_supported(self):
+        for name in ('backup_app', 'backup_group', 'restore_app_backup', 'extract_archive', 'move', 'rename', 'copy'):
+            self.assertIn('@"' + name + '"', SOURCE)
+        self.assertIn('WQMCPExtractArchive', SOURCE)
+        self.assertIn('wq_zip_extract(zipPath, local, io', SOURCE)
+        self.assertIn('wq_copy_tree_new(source, destination, nil, &fileError)', SOURCE)
+        self.assertIn('wq_move_batch(@[args[@"source"]]', SOURCE)
+        self.assertIn('wq_rename_expecting(path, args[@"new_name"], rootIdentity, &fileError)', SOURCE)
+        self.assertIn('wq_delete_tree_expecting(path, rootIdentity', SOURCE)
+
+    def test_scope_cache_cleanup_uses_expected_identity_only(self):
+        self.assertIn('wq_purge_contents_expecting(rootPath, st.st_dev, st.st_ino', SOURCE)
+        self.assertNotIn('wq_purge_contents(', SOURCE)
+        self.assertNotIn('wq_purge_contents_keeping_metadata', SOURCE)
         self.assertIn('openat(parentFD', SOURCE)
         self.assertIn('O_NOFOLLOW', SOURCE)
         self.assertIn('fstatat(current, leaf.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW)', SOURCE)
@@ -44,17 +71,12 @@ class MCPChangeSafetyTests(unittest.TestCase):
     def test_preserved_cache_root_must_match_only_approved_remaining_entries(self):
         self.assertIn('WQMCPPreservedRootMatchesManifest(root, rootPath, manifest)', SOURCE)
 
-    def test_recursive_copy_and_move_are_refused(self):
-        self.assertIn('Folder copy and move are disabled in MCP', SOURCE)
-        self.assertNotIn('wq_copy_tree_new(source, destination', SOURCE)
-
     def test_manifest_carries_cache_container_attribution(self):
         self.assertIn('copy[@"app_bundle_id"] = owner', SOURCE)
 
-    def test_no_remote_approval_or_unsafe_app_restore_path(self):
+    def test_no_remote_approval_or_execute_tool(self):
         self.assertNotIn('approveRequest:', SOURCE)
-        self.assertIn('Restore app backups in the phone Apps UI', SOURCE)
-        self.assertIn('Extract ZIPs in the phone file browser', SOURCE)
+        self.assertIn('WQMCPExecuteApprovedRequest', SOURCE)
 
     def test_change_permissions_and_delete_toggle_are_rechecked(self):
         self.assertIn('WQMCPReadAccessEnabled()', SOURCE)

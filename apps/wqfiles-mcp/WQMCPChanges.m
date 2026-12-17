@@ -28,6 +28,7 @@ NSDictionary *wq_mcp_execute_app_operation(NSString *, NSDictionary *, NSString 
 #include <math.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mount.h>
 #include <unistd.h>
 
 #ifdef WQ_MCP_CHANGES_TESTING
@@ -53,6 +54,8 @@ void WQMCPChangesSetStoreForTesting(WQMCPApprovalStore *store)
 static NSUInteger const WQMCPTreeLimit = 50000;
 static NSUInteger const WQMCPDepthLimit = 128;
 static NSUInteger const WQMCPDataLimit = 1024 * 1024;
+static NSUInteger const WQMCPFullManifestItemLimit = 200;
+static unsigned long long const WQMCPFullManifestByteLimit = 50ULL * 1024 * 1024;
 static BOOL WQMCPHasSQLiteSet(NSArray *manifest);
 
 static BOOL WQMCPFail(NSString **error, NSString *message)
@@ -165,7 +168,17 @@ static BOOL WQMCPAddRoot(NSString *path, BOOL recursive, BOOL preserve, BOOL bac
 {
   if (!path || (!backupStorage && !WQMCPOrdinaryPath(path)) || !WQMCPAddAncestors(path, parents, error))
     return WQMCPFail(error, @"The selected path is invalid, protected, or has unsafe ancestry.");
-  [roots addObject:@{@"path": path, @"recursive": @(recursive), @"preserve_root": @(preserve), @"action": action}];
+  struct stat st;
+  if (!wq_stat(path, &st))
+    return WQMCPFail(error, @"The selected path cannot be inspected.");
+  NSMutableDictionary *root = [@{@"path": path, @"recursive": @(recursive), @"preserve_root": @(preserve), @"action": action,
+    @"identity": wq_identity_for_stat(&st), @"mode": @(st.st_mode & 07777)} mutableCopy];
+  if (S_ISREG(st.st_mode)) {
+    NSDictionary *apiVersion = wq_file_version(path);
+    if (apiVersion) root[@"api_version"] = apiVersion;
+    root[@"version"] = WQMCPSnapshot(&st);
+  }
+  [roots addObject:root];
   return YES;
 }
 
@@ -381,6 +394,84 @@ static NSArray *WQMCPManifest(NSDictionary *arguments, NSString *operation, NSSt
   return [merged.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"path"] compare:b[@"path"]]; }];
 }
 
+static BOOL WQMCPManifestLimitError(NSString *message)
+{
+  return [message isKindOfClass:NSString.class] &&
+    ([message hasPrefix:@"The complete preview exceeds"] || [message hasPrefix:@"The full manifest exceeds"] ||
+     [message hasPrefix:@"The full input/output manifest exceeds"]);
+}
+
+static NSString *WQMCPOwnerForPath(NSString *path, NSArray *roots, NSArray *containers)
+{
+  for (NSDictionary *root in roots) {
+    NSDictionary *container = root[@"container"];
+    NSString *rootPath = [root[@"path"] isKindOfClass:NSString.class] ? root[@"path"] : @"";
+    if ([container isKindOfClass:NSDictionary.class] && WQMCPWithin(path, rootPath) &&
+        [container[@"bundle_id"] isKindOfClass:NSString.class]) return container[@"bundle_id"];
+  }
+  for (NSDictionary *container in containers) {
+    NSString *containerPath = [container[@"container"] isKindOfClass:NSString.class] ? container[@"container"] : @"";
+    if (containerPath.length && WQMCPWithin(path, containerPath) &&
+        [container[@"bundle_id"] isKindOfClass:NSString.class]) return container[@"bundle_id"];
+  }
+  return nil;
+}
+
+static NSArray *WQMCPRootSummaries(NSDictionary *args, NSArray *manifest, NSUInteger *totalCount,
+    unsigned long long *totalBytes, BOOL *complete)
+{
+  NSMutableArray *result = [NSMutableArray new];
+  NSUInteger total = 0;
+  unsigned long long bytes = 0;
+  BOOL allComplete = YES;
+  NSArray *roots = [args[@"roots"] isKindOfClass:NSArray.class] ? args[@"roots"] : @[];
+  NSArray *containers = [args[@"containers"] isKindOfClass:NSArray.class] ? args[@"containers"] : @[];
+  for (NSDictionary *root in roots) {
+    NSString *path = [root[@"path"] isKindOfClass:NSString.class] ? root[@"path"] : @"";
+    NSUInteger count = 0;
+    unsigned long long size = 0;
+    BOOL rootComplete = YES;
+    if (manifest) {
+      for (NSDictionary *item in manifest) {
+        if (!WQMCPWithin([item[@"path"] isKindOfClass:NSString.class] ? item[@"path"] : @"", path)) continue;
+        count++;
+        size += [item[@"bytes"] unsignedLongLongValue];
+      }
+    } else {
+      struct stat st;
+      if (wq_stat(path, &st)) {
+        if (S_ISDIR(st.st_mode) && [root[@"recursive"] boolValue]) {
+          WQTreeCount c = wq_tree_count(path, WQMCPTreeLimit);
+          count = c.regular + c.other + 1;
+          size = c.bytes;
+          rootComplete = c.state == WQTreeCountExact;
+        } else {
+          count = 1;
+          size = S_ISREG(st.st_mode) ? (unsigned long long)st.st_size : 0;
+        }
+      } else {
+        rootComplete = NO;
+      }
+    }
+    NSMutableDictionary *entry = [@{@"path": path, @"item_count": @(count), @"bytes": @(size),
+      @"complete": @(rootComplete)} mutableCopy];
+    NSString *owner = WQMCPOwnerForPath(path, roots, containers);
+    if (owner) {
+      entry[@"app_bundle_id"] = owner;
+      NSString *name = wq_display_name(owner);
+      if (name.length) entry[@"app_name"] = name;
+    }
+    [result addObject:entry];
+    total = NSUIntegerMax - total < count ? NSUIntegerMax : total + count;
+    bytes = ULLONG_MAX - bytes < size ? ULLONG_MAX : bytes + size;
+    if (!rootComplete) allComplete = NO;
+  }
+  if (totalCount) *totalCount = total;
+  if (totalBytes) *totalBytes = bytes;
+  if (complete) *complete = allComplete;
+  return result;
+}
+
 static NSData *WQMCPData(NSDictionary *arguments, NSString **error)
 {
   id raw = arguments[@"data"] ?: arguments[@"data_base64"];
@@ -400,19 +491,18 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
   if (error) *error = nil;
   if (![arguments isKindOfClass:NSDictionary.class]) { WQMCPFail(error, @"Change arguments must be an object."); return nil; }
   NSString *operation = [arguments[@"operation"] isKindOfClass:NSString.class] ? arguments[@"operation"] : @"";
-  NSArray *supported = @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"delete", @"delete_tree", @"chmod",
-    @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"purge_backup", @"restore_recently_deleted", @"create_archive"];
+  NSArray *supported = @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"move", @"rename", @"delete", @"delete_tree", @"chmod",
+    @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"backup_app", @"backup_group", @"restore_app_backup",
+    @"purge_backup", @"restore_recently_deleted", @"create_archive", @"extract_archive"];
   if (![supported containsObject:operation]) {
-    WQMCPFail(error, [operation isEqual:@"restore_app_backup"]
-      ? @"Restore app backups in the phone Apps UI. The original recursive restore cannot enforce an exact MCP manifest against concurrent new files."
-      : [operation isEqual:@"extract_archive"] ? @"Extract ZIPs in the phone file browser. The original API cannot preview every output entry without writing it first."
-      : @"Unsupported change operation.");
+    WQMCPFail(error, @"Unsupported change operation.");
     return nil;
   }
   if (!WQMCPPermissions(operation, error)) return nil;
   NSMutableDictionary *args = [NSMutableDictionary new];
   NSMutableArray *roots = [NSMutableArray new], *absent = [NSMutableArray new], *containers = [NSMutableArray new];
   NSMutableDictionary *parents = [NSMutableDictionary new];
+  BOOL forceScope = NO;
   NSString *path = WQMCPCleanPath(arguments[@"path"]);
   NSString *bundleID = [arguments[@"bundle_id"] isKindOfClass:NSString.class] ? arguments[@"bundle_id"] : nil;
   NSData *data = nil;
@@ -447,6 +537,40 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
             [operation isEqual:@"clear_app_data"] ? @"delete" : @"read", roots, parents, error)) return nil;
       }
     }
+  } else if ([operation isEqual:@"restore_app_backup"]) {
+    NSString *backup = WQMCPCleanPath(arguments[@"backup_path"]);
+    NSString *identifier = backup.stringByDeletingLastPathComponent.lastPathComponent;
+    NSString *backupStore = WQCanonicalVarPath([wq_app_backup_root() stringByStandardizingPath]);
+    struct stat backupStat;
+    if (!backup || !WQAppsSupportBundleIDValid(identifier) ||
+        ![backup hasPrefix:[backupStore stringByAppendingString:@"/"]] ||
+        ![backup.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent isEqual:backupStore] ||
+        !wq_stat(backup, &backupStat) || !S_ISDIR(backupStat.st_mode)) {
+      WQMCPFail(error, @"restore_app_backup requires an app or App Group backup folder inside the WQFiles app backup store.");
+      return nil;
+    }
+    BOOL group = WQAppsSupportIsGroupID(identifier);
+    NSDictionary *container = WQMCPFindContainer(identifier, group, error);
+    if (!container) return nil;
+    [containers addObject:container];
+    if (!WQMCPAddRoot(backup, YES, YES, YES, @"read", roots, parents, error) ||
+        !WQMCPAddRoot(container[@"container"], NO, YES, NO, @"precondition", roots, parents, error)) return nil;
+    args[@"backup_path"] = backup;
+    args[@"bundle_id"] = identifier;
+    args[@"container"] = container[@"container"];
+    args[@"container_identity"] = container[@"identity"];
+  } else if ([operation isEqual:@"extract_archive"]) {
+    struct stat zipStat;
+    if (!path || !WQMCPOrdinaryPath(path) || !wq_stat(path, &zipStat) || !S_ISREG(zipStat.st_mode)) {
+      WQMCPFail(error, @"extract_archive requires an accessible regular ZIP file.");
+      return nil;
+    }
+    NSString *destination = WQMCPCleanPath(arguments[@"destination"]);
+    if (!destination || !WQMCPOrdinaryPath(destination) || !WQMCPAbsent(destination, absent, parents, error)) return nil;
+    if (!WQMCPAddRoot(path, NO, YES, NO, @"read", roots, parents, error)) return nil;
+    args[@"path"] = path;
+    args[@"destination"] = destination;
+    forceScope = YES;
   } else if ([operation isEqual:@"purge_backup"]) {
     if (!path || !wq_backup_unit_deletable(path) || !WQMCPAddRoot(path, YES, NO, YES, @"delete", roots, parents, error)) {
       if (error && !*error) *error = @"Select one recognized backup unit, not the backup store itself.";
@@ -558,29 +682,49 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
   args[@"parents"] = parents;
   args[@"containers"] = containers;
   NSArray *manifest = WQMCPManifest(args, operation, error);
-  if (!manifest) return nil;
-  if ([operation isEqual:@"copy"] || [operation isEqual:@"move"]) {
-    NSString *sourcePath = args[@"source"];
-    NSDictionary *sourceItem = nil;
-    for (NSDictionary *item in manifest) if ([item[@"path"] isEqual:sourcePath]) { sourceItem = item; break; }
-    if (![sourceItem[@"type"] isEqual:@"file"]) {
-      WQMCPFail(error, @"Folder copy and move are disabled in MCP because the original APIs cannot bind recursive effects to the approved manifest.");
-      return nil;
-    }
+  BOOL scope = forceScope;
+  BOOL scopeComplete = YES;
+  if (!manifest && !scope && WQMCPManifestLimitError(error ? *error : nil)) {
+    if (error) *error = nil;
+    scope = YES;
   }
-  if (([operation isEqual:@"delete"] || [operation isEqual:@"delete_tree"]) && WQMCPHasSQLiteSet(manifest)) {
+  if (!manifest && !scope) return nil;
+  unsigned long long bytes = 0;
+  BOOL exactBytes = manifest != nil;
+  if (manifest) {
+    for (NSDictionary *item in manifest) {
+      unsigned long long size = [item[@"bytes"] unsignedLongLongValue];
+      if (ULLONG_MAX - bytes < size) { WQMCPFail(error, @"The manifest byte count overflowed."); return nil; }
+      bytes += size;
+    }
+    if (!scope && (manifest.count > WQMCPFullManifestItemLimit || bytes > WQMCPFullManifestByteLimit)) scope = YES;
+  }
+  if (([operation isEqual:@"delete"] || [operation isEqual:@"delete_tree"]) && !scope && WQMCPHasSQLiteSet(manifest)) {
     WQMCPFail(error, @"SQLite databases with sidecars or companion files must be deleted together in the phone UI.");
     return nil;
   }
-  unsigned long long bytes = 0;
-  for (NSDictionary *item in manifest) {
-    unsigned long long size = [item[@"bytes"] unsignedLongLongValue];
-    if (ULLONG_MAX - bytes < size) { WQMCPFail(error, @"The manifest byte count overflowed."); return nil; }
-    bytes += size;
+  NSMutableDictionary *summary = [NSMutableDictionary new];
+  if (scope) {
+    NSUInteger count = 0;
+    NSArray *rootSummaries = WQMCPRootSummaries(args, manifest, &count, &bytes, &scopeComplete);
+    manifest = @[];
+    summary[@"approval_mode"] = @"scope";
+    summary[@"scope_complete"] = @(scopeComplete);
+    summary[@"item_limit"] = @(WQMCPFullManifestItemLimit);
+    summary[@"byte_limit"] = @(WQMCPFullManifestByteLimit);
+    summary[@"roots"] = rootSummaries;
+    summary[@"item_count"] = @(count);
+    summary[@"bytes"] = @(bytes);
+  } else {
+    summary[@"approval_mode"] = @"full";
+    summary[@"roots"] = roots;
+    summary[@"item_count"] = @(manifest.count);
+    summary[@"bytes"] = @(bytes);
   }
-  NSDictionary *summary = @{@"operation": operation, @"item_count": @(manifest.count), @"bytes": @(bytes),
-    @"contains_unrecoverable_deletion": @([operation isEqual:@"clean_app_caches"] || [operation isEqual:@"clean_all_caches"] || [operation isEqual:@"clear_app_data"] || [operation isEqual:@"purge_backup"]),
-    @"roots": roots, @"destinations": absent};
+  (void)exactBytes;
+  summary[@"operation"] = operation;
+  summary[@"destinations"] = absent;
+  summary[@"contains_unrecoverable_deletion"] = @([operation isEqual:@"clean_app_caches"] || [operation isEqual:@"clean_all_caches"] || [operation isEqual:@"clear_app_data"] || [operation isEqual:@"purge_backup"]);
   NSDictionary *request = [WQMCPStore() stageOperation:operation arguments:args manifest:manifest summary:summary error:error];
   if (!request && error && !*error) *error = @"The approval request could not be saved.";
   return request;
@@ -614,6 +758,37 @@ static BOOL WQMCPFresh(NSDictionary *args, NSArray *manifest, NSString **error)
   }
   NSArray *actual = WQMCPManifest(args, args[@"operation"] ?: @"", error);
   return actual && WQMCPSameManifest(manifest, actual, error);
+}
+
+static BOOL WQMCPVerifyScope(NSDictionary *args, NSString **error)
+{
+  if (!WQMCPValidateParents(args[@"parents"] ?: @{}, error)) return NO;
+  for (NSDictionary *container in args[@"containers"] ?: @[]) {
+    if (![container isKindOfClass:NSDictionary.class])
+      return WQMCPFail(error, @"The approved container record is invalid.");
+    NSDictionary *current = WQMCPContainer(container[@"container"], container[@"bundle_id"]);
+    if (!current || ![current[@"identity"] isEqual:container[@"identity"]])
+      return WQMCPFail(error, @"An approved app or App Group container changed after preview.");
+    if (WQAppsSupportIsGroupID(container[@"bundle_id"]) &&
+        ![wq_ls_group_folders()[container[@"container"]] isEqual:container[@"bundle_id"]])
+      return WQMCPFail(error, @"The approved App Group path no longer maps to its identifier.");
+  }
+  for (NSDictionary *root in args[@"roots"] ?: @[]) {
+    if (![root isKindOfClass:NSDictionary.class]) return WQMCPFail(error, @"The approved target record is invalid.");
+    NSString *path = [root[@"path"] isKindOfClass:NSString.class] ? root[@"path"] : nil;
+    struct stat st;
+    if (!path || !wq_stat(path, &st) || ![root[@"identity"] isEqual:wq_identity_for_stat(&st)] ||
+        [root[@"mode"] unsignedIntValue] != (st.st_mode & 07777) ||
+        (root[@"version"] && ![root[@"version"] isEqual:WQMCPSnapshot(&st)]))
+      return WQMCPFail(error, [@"An approved target changed after preview: " stringByAppendingString:path ?: @"(invalid)"]);
+  }
+  for (id candidate in args[@"absent"] ?: @[]) {
+    if (![candidate isKindOfClass:NSString.class]) return WQMCPFail(error, @"The approved destination record is invalid.");
+    struct stat st;
+    if (wq_stat(candidate, &st) || errno != ENOENT)
+      return WQMCPFail(error, [@"An approved destination changed after preview: " stringByAppendingString:candidate]);
+  }
+  return YES;
 }
 
 static BOOL WQMCPPathMatches(NSString *path, NSDictionary *item, NSString **error)
@@ -929,7 +1104,7 @@ static BOOL WQMCPDeleteOrdinary(NSString *root, NSArray *manifest, NSUInteger *c
   return YES;
 }
 
-static BOOL WQMCPCreateArchive(NSDictionary *args, NSArray *manifest, NSString **error)
+static BOOL WQMCPCreateArchive(NSDictionary *args, NSArray *manifest, BOOL scopeMode, NSString **error)
 {
   NSString *source = args[@"source"], *destination = args[@"destination"];
   WQArchiveIO *io = [WQArchiveIO new];
@@ -941,8 +1116,9 @@ static BOOL WQMCPCreateArchive(NSDictionary *args, NSArray *manifest, NSString *
   NSString *temporary = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"zip"]];
   NSString *archiveError = nil;
   NSUInteger skipped = 0;
-  BOOL created = WQMCPFresh(args, manifest, error) && wq_zip_write(@[source], temporary, io, nil, nil, &skipped, &archiveError);
-  BOOL stillFresh = created && skipped == 0 && WQMCPFresh(args, manifest, error);
+  BOOL created = (scopeMode ? WQMCPVerifyScope(args, error) : WQMCPFresh(args, manifest, error)) &&
+    wq_zip_write(@[source], temporary, io, nil, nil, &skipped, &archiveError);
+  BOOL stillFresh = created && skipped == 0 && (scopeMode || WQMCPFresh(args, manifest, error));
   if (!created || !stillFresh) { if (error && !*error) *error = archiveError ?: @"The source changed while the ZIP was being created."; unlink(temporary.fileSystemRepresentation); return NO; }
   BOOL ok = io.unreadable == 0 && skipped == 0;
   if (!ok) {
@@ -959,6 +1135,40 @@ static BOOL WQMCPCreateArchive(NSDictionary *args, NSArray *manifest, NSString *
   return YES;
 }
 
+static BOOL WQMCPExtractArchive(NSDictionary *args, NSArray *manifest, BOOL scopeMode, NSString **error)
+{
+  NSString *zipPath = args[@"path"], *destination = args[@"destination"];
+  NSString *work = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"WQMCP-extract-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+  if (![NSFileManager.defaultManager createDirectoryAtPath:work withIntermediateDirectories:NO attributes:nil error:nil])
+    return WQMCPFail(error, @"Cannot create a temporary extraction folder.");
+  NSString *local = [work stringByAppendingPathComponent:@"out"];
+  if (![NSFileManager.defaultManager createDirectoryAtPath:local withIntermediateDirectories:NO attributes:nil error:nil]) {
+    [NSFileManager.defaultManager removeItemAtPath:work error:nil];
+    return WQMCPFail(error, @"Cannot prepare the temporary extraction folder.");
+  }
+  struct statfs fs;
+  unsigned long long available = statfs(work.fileSystemRepresentation, &fs) == 0 ? (unsigned long long)fs.f_bavail * fs.f_bsize : 0;
+  unsigned long long reserve = 256ull * 1024 * 1024;
+  unsigned long long limit = available > reserve ? (available - reserve) / 2 : 0;
+  WQArchiveIO *io = [WQArchiveIO new];
+  io.stat = ^BOOL(NSString *path, struct stat *st) { return wq_stat(path, st); };
+  io.list = ^NSArray<NSString *> *(NSString *path) { return wq_list(path, NULL); };
+  io.openRead = ^int(NSString *path) { return wq_open_for_reading(path); };
+  NSUInteger files = 0, skipped = 0;
+  NSString *archiveError = nil;
+  BOOL ok = wq_zip_extract(zipPath, local, io, limit, nil, nil, &files, &skipped, &archiveError);
+  if (ok && skipped) { ok = NO; archiveError = @"The ZIP contains symbolic links that MCP extraction cannot safely create."; }
+  if (ok) ok = scopeMode ? WQMCPVerifyScope(args, error) : WQMCPFresh(args, manifest, error);
+  if (ok) {
+    archiveError = nil;
+    ok = wq_copy_tree_new(local, destination, nil, &archiveError);
+  }
+  [NSFileManager.defaultManager removeItemAtPath:work error:nil];
+  (void)files;
+  if (!ok) WQMCPFail(error, archiveError ?: @"The archive could not be extracted.");
+  return ok;
+}
+
 static NSDictionary *WQMCPRun(NSDictionary *request, NSString **error)
 {
   NSString *operation = request[@"operation"];
@@ -969,10 +1179,14 @@ static NSDictionary *WQMCPRun(NSDictionary *request, NSString **error)
     WQMCPFail(error, @"The approved request is malformed."); return nil;
   }
   if (!WQMCPPermissions(operation, error)) return nil;
-  if (!WQMCPFresh(args, manifest, error)) return nil;
+  BOOL scopeMode = [request[@"summary"][@"approval_mode"] isEqual:@"scope"];
+  if (!(scopeMode ? WQMCPVerifyScope(args, error) : WQMCPFresh(args, manifest, error))) return nil;
   NSDictionary *rootItem = nil;
+  NSDictionary *rootSnapshot = nil;
   NSString *path = args[@"path"];
   for (NSDictionary *item in manifest) if ([item[@"path"] isEqual:path]) { rootItem = item; break; }
+  for (NSDictionary *root in args[@"roots"] ?: @[]) if ([root[@"path"] isEqual:path]) { rootSnapshot = root; break; }
+  NSDictionary *rootIdentity = rootItem[@"identity"] ?: rootSnapshot[@"identity"];
   NSString *fileError = nil;
   NSUInteger changed = 0;
   unsigned long long freed = 0;
@@ -990,51 +1204,95 @@ static NSDictionary *WQMCPRun(NSDictionary *request, NSString **error)
     ok = runs && wq_patch_if_unchanged(path, runs, rootItem[@"api_version"], &fileError);
   } else if ([operation isEqual:@"copy"]) {
     NSString *source = args[@"source"], *destination = args[@"destination"];
-    NSDictionary *sourceItem = WQMCPExpectedItem(manifest, source);
-    if ([sourceItem[@"type"] isEqual:@"file"]) {
-      NSString *temporary = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-      ok = wq_copy_to_local(source, temporary, &fileError) && WQMCPFresh(args, manifest, error) && wq_create_file_from(destination, temporary, &fileError);
-      unlink(temporary.fileSystemRepresentation);
+    struct stat sourceStat;
+    BOOL sourceDirectory = wq_stat(source, &sourceStat) && S_ISDIR(sourceStat.st_mode);
+    if (sourceDirectory) {
+      ok = wq_copy_tree_new(source, destination, nil, &fileError);
     } else {
-      WQMCPFail(error, @"Folder copy is disabled in MCP because the original API cannot bind recursive effects to the approved manifest.");
+      NSString *temporary = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+      ok = wq_copy_to_local(source, temporary, &fileError) && (scopeMode || WQMCPFresh(args, manifest, error)) && wq_create_file_from(destination, temporary, &fileError);
+      unlink(temporary.fileSystemRepresentation);
     }
   } else if ([operation isEqual:@"move"]) {
-    if ([rootItem[@"type"] isEqual:@"file"]) ok = wq_move_expecting(args[@"source"], args[@"destination"], rootItem[@"identity"], &fileError);
-    else WQMCPFail(error, @"Folder move is disabled in MCP because the original API cannot bind recursive effects to the approved manifest.");
+    struct stat sourceStat;
+    if (wq_stat(args[@"source"], &sourceStat) && S_ISDIR(sourceStat.st_mode)) {
+      NSUInteger failed = wq_move_batch(@[args[@"source"]], @[rootIdentity ?: @{}], args[@"destination"], &fileError);
+      ok = failed == 0;
+    } else {
+      ok = wq_move_expecting(args[@"source"], args[@"destination"], rootIdentity, &fileError);
+    }
   } else if ([operation isEqual:@"rename"]) {
-    ok = wq_rename_expecting(path, args[@"new_name"], rootItem[@"identity"], &fileError);
+    ok = wq_rename_expecting(path, args[@"new_name"], rootIdentity, &fileError);
   } else if ([operation isEqual:@"chmod"]) {
     if (!WQMCPPathMatches(path, rootItem, error)) return nil;
     ok = wq_chmod_expecting(path, (mode_t)[args[@"mode"] unsignedIntValue], rootItem[@"identity"], &fileError);
   } else if ([operation isEqual:@"delete"] || [operation isEqual:@"delete_tree"]) {
-    if (WQMCPHasSQLiteSet(manifest)) { WQMCPFail(error, @"Delete a SQLite database and its sidecars in the phone UI as one operation."); return nil; }
-    ok = WQMCPDeleteOrdinary(path, manifest, &changed, &fileError);
+    if (!scopeMode && WQMCPHasSQLiteSet(manifest)) { WQMCPFail(error, @"Delete a SQLite database and its sidecars in the phone UI as one operation."); return nil; }
+    if (scopeMode) {
+      NSUInteger deleted = 0;
+      ok = [rootItem[@"type"] isEqual:@"file"] ?
+        WQMCPDeleteOrdinary(path, @[rootItem], &changed, &fileError) :
+        wq_delete_tree_expecting(path, rootIdentity, nil, nil, &deleted, NULL, &fileError);
+      if (ok && deleted) changed = deleted;
+    } else {
+      ok = WQMCPDeleteOrdinary(path, manifest, &changed, &fileError);
+    }
   } else if ([operation isEqual:@"clean_app_caches"] || [operation isEqual:@"clean_all_caches"] || [operation isEqual:@"purge_backup"]) {
     if ([operation isEqual:@"purge_backup"] && !wq_backup_unit_deletable(path)) { WQMCPFail(error, @"The selected backup unit is no longer removable."); return nil; }
     ok = YES;
     for (NSDictionary *root in args[@"roots"]) {
       if (![root[@"action"] isEqual:@"delete"]) continue;
-      NSDictionary *container = root[@"container"];
-      if (!WQMCPExactDeleteTree(root[@"path"], manifest, container, args[@"parents"],
-          [operation isEqual:@"purge_backup"], [root[@"preserve_root"] boolValue], &freed, &fileError)) { ok = NO; break; }
+      if (scopeMode) {
+        struct stat st;
+        NSString *rootPath = root[@"path"];
+        if (!wq_stat(rootPath, &st) || ![root[@"identity"] isEqual:wq_identity_for_stat(&st)] ||
+            [root[@"mode"] unsignedIntValue] != (st.st_mode & 07777)) {
+          ok = NO; fileError = @"An approved target changed after preview."; break;
+        }
+        if ([operation isEqual:@"purge_backup"]) {
+          if (!wq_delete_backup(rootPath, &fileError)) { ok = NO; break; }
+        } else if (S_ISDIR(st.st_mode)) {
+          unsigned long long partFreed = 0;
+          if (!wq_purge_contents_expecting(rootPath, st.st_dev, st.st_ino, &partFreed, nil)) {
+            ok = NO; fileError = @"The approved scope cleanup could not be completed safely."; break;
+          }
+          freed += partFreed;
+        } else if (S_ISREG(st.st_mode) && [root[@"api_version"] isKindOfClass:NSDictionary.class]) {
+          if (!wq_delete_expecting_version(rootPath, root[@"identity"], root[@"api_version"], &fileError)) { ok = NO; break; }
+          freed += (unsigned long long)st.st_size;
+        } else {
+          ok = NO; fileError = @"An approved cache target has an unexpected type."; break;
+        }
+      } else {
+        NSDictionary *container = root[@"container"];
+        if (!WQMCPExactDeleteTree(root[@"path"], manifest, container, args[@"parents"],
+            [operation isEqual:@"purge_backup"], [root[@"preserve_root"] boolValue], &freed, &fileError)) { ok = NO; break; }
+      }
       changed++;
     }
   } else if ([operation isEqual:@"clear_app_data"]) {
-    NSDictionary *container = [args[@"containers"] firstObject];
-    ok = YES;
-    for (NSDictionary *root in args[@"roots"]) {
-      if (![root[@"action"] isEqual:@"delete"]) continue;
-      if (!WQMCPExactDeleteTree(root[@"path"], manifest, container, args[@"parents"], NO,
-          [root[@"preserve_root"] boolValue], &freed, &fileError)) { ok = NO; break; }
-      changed++;
+    if (scopeMode) {
+      NSDictionary *result = wq_mcp_execute_app_operation(operation, args, &fileError);
+      if (result) return result;
+    } else {
+      NSDictionary *container = [args[@"containers"] firstObject];
+      ok = YES;
+      for (NSDictionary *root in args[@"roots"]) {
+        if (![root[@"action"] isEqual:@"delete"]) continue;
+        if (!WQMCPExactDeleteTree(root[@"path"], manifest, container, args[@"parents"], NO,
+            [root[@"preserve_root"] boolValue], &freed, &fileError)) { ok = NO; break; }
+        changed++;
+      }
+      if (ok) return @{ @"ok": @YES, @"operation": operation, @"path": args[@"container"],
+        @"bytes": @(freed), @"items_changed": @(changed) };
     }
-    if (ok) return @{ @"ok": @YES, @"operation": operation, @"path": args[@"container"],
-      @"bytes": @(freed), @"items_changed": @(changed) };
-  } else if ([operation isEqual:@"restore_recently_deleted"]) {
+  } else if ([@[@"backup_app", @"backup_group", @"restore_app_backup", @"restore_recently_deleted"] containsObject:operation]) {
     NSDictionary *result = wq_mcp_execute_app_operation(operation, args, &fileError);
     if (result) return result;
   } else if ([operation isEqual:@"create_archive"]) {
-    ok = WQMCPCreateArchive(args, manifest, &fileError);
+    ok = WQMCPCreateArchive(args, manifest, scopeMode, &fileError);
+  } else if ([operation isEqual:@"extract_archive"]) {
+    ok = WQMCPExtractArchive(args, manifest, scopeMode, &fileError);
   } else {
     WQMCPFail(error, @"Unsupported approved operation."); return nil;
   }

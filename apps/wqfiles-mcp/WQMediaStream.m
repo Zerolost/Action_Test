@@ -4,6 +4,7 @@
 //
 
 #import "WQMediaStream.h"
+#import "WQLocalization.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #import <sys/stat.h>
@@ -49,6 +50,31 @@ static char kWQMediaStreamKey;
     return type.identifier;
 }
 
+// The asset reading through `stream`, which it keeps alive (the resource
+// loader holds its delegate weakly).
++ (AVURLAsset *)assetForName:(NSString *)name stream:(WQMediaStream *)stream
+{
+    // The extension stays on the URL: AVFoundation also looks at it.
+    NSString *escaped = [name.lastPathComponent stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@://media/%@", kWQMediaScheme, escaped ?: @"media"]];
+    if (!url) return nil;
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    [asset.resourceLoader setDelegate:stream queue:dispatch_queue_create("wq.media.loader", DISPATCH_QUEUE_SERIAL)];
+    objc_setAssociatedObject(asset, &kWQMediaStreamKey, stream, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return asset;
+}
+
++ (AVURLAsset *)assetForName:(NSString *)name size:(unsigned long long)size read:(WQMediaReadRange)read
+{
+    NSString *contentType = [self contentTypeForFileName:name];
+    if (!contentType || size == 0) return nil;
+    WQMediaStream *stream = [WQMediaStream new];
+    stream.contentType = contentType;
+    stream.size = size;
+    stream.read = read;
+    return [self assetForName:name stream:stream];
+}
+
 + (AVPlayerItem *)playerItemForName:(NSString *)name size:(unsigned long long)size
                                read:(WQMediaReadRange)read onFailure:(void (^)(NSString *))onFailure
 {
@@ -59,12 +85,8 @@ static char kWQMediaStreamKey;
     stream.size = size;
     stream.read = read;
     stream.onFailure = onFailure;
-    // The extension stays on the URL: AVFoundation also looks at it.
-    NSString *escaped = [name.lastPathComponent stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@://media/%@", kWQMediaScheme, escaped ?: @"media"]];
-    if (!url) return nil;
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
-    [asset.resourceLoader setDelegate:stream queue:dispatch_queue_create("wq.media.loader", DISPATCH_QUEUE_SERIAL)];
+    AVURLAsset *asset = [self assetForName:name stream:stream];
+    if (!asset) return nil;
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
     stream.item = item;
     // The resource loader holds its delegate weakly: the item keeps it.
@@ -89,7 +111,7 @@ static char kWQMediaStreamKey;
     if (context != &kWQMediaStreamKey) { [super observeValueForKeyPath:keyPath ofObject:object change:change context:context]; return; }
     AVPlayerItem *item = object;
     if (item.status != AVPlayerItemStatusFailed) return;
-    NSString *reason = item.error.localizedDescription ?: @"the player failed";
+    NSString *reason = item.error.localizedDescription ?: WQLocalized(@"the player failed");
     NSError *underlying = item.error.userInfo[NSUnderlyingErrorKey];
     if (underlying) reason = [reason stringByAppendingFormat:@" (%@ %ld)", underlying.domain, (long)underlying.code];
     [self failOnce:reason];
@@ -140,7 +162,7 @@ static char kWQMediaStreamKey;
             NSData *chunk = [self dataForOffset:(unsigned long long)offset length:length error:&error];
             if (!chunk.length) {
                 if (request.isCancelled || request.isFinished) return;
-                NSString *reason = error ?: @"The file could not be read";
+                NSString *reason = error ?: WQLocalized(@"The file could not be read");
                 [request finishLoadingWithError:[NSError errorWithDomain:@"WQMediaStream" code:1
                     userInfo:@{NSLocalizedDescriptionKey: reason}]];
                 // Don't wait for the player to give up (it may retry or
@@ -195,7 +217,7 @@ static BOOL WQMediaSameGeneration(const struct stat *a, const struct stat *b)
 
 - (NSData *)readOffset:(unsigned long long)offset length:(NSUInteger)length error:(NSString **)error
 {
-    if (offset > _size) { if (error) *error = @"read past the end of the file"; return nil; }
+    if (offset > _size) { if (error) *error = WQLocalized(@"read past the end of the file"); return nil; }
     NSUInteger want = (NSUInteger)MIN((unsigned long long)length, _size - offset);
     NSMutableData *data = [NSMutableData dataWithLength:want];
     NSUInteger got = 0;
@@ -209,10 +231,10 @@ static BOOL WQMediaSameGeneration(const struct stat *a, const struct stat *b)
     // After the read: a change before or during it shows up here.
     struct stat now;
     if (fstat(_fd, &now) != 0 || !WQMediaSameGeneration(&_origin, &now)) {
-        if (error) *error = @"the file changed while it was playing";
+        if (error) *error = WQLocalized(@"the file changed while it was playing");
         return nil;
     }
-    if (got != want) { if (error) *error = @"the file is shorter than when it was opened"; return nil; }
+    if (got != want) { if (error) *error = WQLocalized(@"the file is shorter than when it was opened"); return nil; }
     return data;
 }
 

@@ -38,8 +38,12 @@ don't: iOS 26 hands WQ Files only placeholder icons and doesn't let it read
 other apps' bundles, so apps show a placeholder (see App Store Icons below).
 
 **iOS 16, 17 and 18:** supported through hotd0g, which reaches
-`/private/var/mobile/Containers`, `/private/var/mobile/Media` and
-`/private/var/mobile/Library` (mobile-owned files). The container parents can
+`/private/var/mobile/Containers` and `/private/var/mobile/Media`. Folders
+under `/private/var/mobile/Library` are refused there: `Logs/CrashReporter`
+on every iOS 15 to 18 device tested, and all of Library on iOS 18.7.8
+([#98](https://github.com/kolbicz/WQFiles/issues/98)). iOS 27 opens them,
+except some on iOS 27.2.1 (see the table below).
+The container parents can
 be listed directly after hotd0g grants them, so App Data, Extension Data,
 Internal Daemons and App Groups appear without the hours-long
 "Scan all files?" pass. App names come from the LaunchServices database, which
@@ -70,14 +74,19 @@ Tested by the maintainer on:
 | iPhone 17 Pro Max (iPhone18,2) | 27.0.1 | worse_query |
 | iPad Air 5 (iPad13,17) | iPadOS 27.0.1 | worse_query and hotd0g |
 | iPhone 16 Pro Max (iPhone17,2) | 27.2.1 | worse_query |
-| iPhone 14 Pro (iPhone15,2) | 26.7.1 | worse_query |
+| iPhone 14 Pro (iPhone15,2) | 26.7.1 | worse_query and hotd0g |
 | iPhone 16 Pro Max (iPhone17,2) | 18.5 | hotd0g |
+| iPhone 11 (iPhone12,1) | 18.0.1 | hotd0g (signed, and TrollStore Lite) |
+| iPad Pro 10.5" (iPad7,3) | iPadOS 17.7.11 | hotd0g (TrollStore Lite) |
 | iPhone 15 Pro Max (iPhone16,2) | 17.3.1 | hotd0g |
 | iPhone 11 Pro (iPhone12,3) | 16.4.1 | hotd0g |
-| iPad Air 2 (iPad5,3) | iPadOS 15.8.8 | hotd0g |
+| iPad Air 2 (iPad5,3) | iPadOS 15.8.8 | hotd0g (signed, and TrollStore) |
 
-hotd0g was tested with a free certificate. Users have also reported WQ Files
-working on iOS 26.5, 26.7.3, 27.2 and 27.3 beta 1. On iOS 27.3 beta 2 or later,
+hotd0g was tested with a free certificate, and with TrollStore Lite using
+WQFiles-trollstore.tipa (WQFiles.ipa has no application-identifier, which
+hotd0g needs at least on iOS 16 and 17). Users have also reported WQ Files
+working on iOS 26.5, 26.7.3, 27.2 and 27.3 beta 1, and with hotd0g on 27.3
+(per hotd0g's author) and 27.4 beta 1. On iOS 27.3 beta 2 or later,
 and on iOS 15 to 18, hotd0g is used; see [Access routes](#access-routes) for
 its signing requirements.
 
@@ -103,7 +112,12 @@ there, and WQ Files shows a notice instead of scanning.
 - **System Groups**: the parent cannot be listed on 27.0.1, so known container
   names are tried one by one; tap **+** to try another name. Covers the
   MobileGestalt cache and the configuration-profiles (Supervision) folder.
-- **Go to Path** for any absolute path.
+- **Go to Path** for any absolute path. The paths you opened there are listed
+  under it (up to 20, newest first): tap one to open it again, tap its × or
+  swipe it away to remove it. Below them are the escape's root folders:
+  `/private/var/mobile/Containers`, `Media`, and `Library` (iOS 26 and later).
+- **Home**: the house button next to Back returns to the start screen in one
+  tap, on every folder level and from the Apps, Clean and Backups tabs.
 
 With worse_query on iOS 26/27 the container parents can't be listed, so App
 Data, Extension Data and App Groups come from the LaunchServices database,
@@ -164,7 +178,7 @@ hotd0g's two primitives (PhotosFileProvider path traversal and LocalStorage
 | `/private/var/mobile` | yes | the mobile home itself; Documents, tmp and anything else mobile-owned |
 | `/private/var/mobile/Containers` | yes | app data, extension data, internal daemons, app groups |
 | `/private/var/mobile/Media` | yes | DCIM, PhotoData, Books, downloads |
-| `/private/var/mobile/Library` | yes | Mail, Messages, Safari, Notes, Preferences, caches, Mobile Documents |
+| `/private/var/mobile/Library` | iOS 27 only (refused on iOS 15 to 18); on iOS 27.2.1, Library and `Logs/CrashReporter` open, but `Caches` and `Preferences` are refused ([#101](https://github.com/kolbicz/WQFiles/issues/101)) | Mail, Messages, Safari, Notes, Preferences, caches, Mobile Documents |
 | `/private/var/containers/Bundle/Application` | **no** | app bundles (`Info.plist`, `Assets.car`, icon PNGs) |
 | `/private/var/containers/Data/System` | **no** | System Data |
 | `/private/var/containers/Shared/SystemGroup` | **no** | system groups, including lsd's icon cache |
@@ -316,6 +330,10 @@ between them.
   asks first). Long-press a folder to share it as a ZIP.
 - **Sort** by name, date modified, date created or size from the ••• menu.
   Long lists sorted by name get an A–Z sidebar.
+- **List or Icons** (••• menu): the list shows each file's size, kind ("JPEG
+  image") and date; Icons shows a grid. **Thumbnails** (on by default) shows
+  pictures and videos by their content in both, and in search results.
+  Pictures over 40 MB keep their icon.
 - **Select** (top right) several items to move, compress or delete them
   together.
 - **Move** and **Copy to Folder…** work across apps: pick the items, open the
@@ -324,10 +342,12 @@ between them.
 - **Long-press menu**: **Duplicate**, **Copy to Folder…** and **Get Info**
   (size, dates, owner, permissions, inode and a file's SHA-256; tap a row to
   copy it, or tap **Permissions** to change them).
-- **••• menu**: **Search Inside Folders…** (names in all subfolders),
+- **••• menu**: **Search Inside Folders…** (names in all subfolders; tap
+  **Select** in the results to move or delete several at once),
   **Largest Files** (the 100 biggest below the folder) and **Add to
-  Favorites**. Favorites are listed on the start screen (under Tools in the
-  classic design).
+  Favorites**. Favorites are listed on the start screen, at the top on new
+  installations; the Favorites header's ••• menu moves them under Tools
+  (classic design: under Tools).
 - **ZIP**: **Compress** creates a ZIP next to the items. **Extract**
   (long-press a .zip, or tap it → **Extract and Open**) unpacks it into a new
   folder. Entries that would land outside that folder, encrypted ZIPs and
@@ -402,7 +422,7 @@ Log in an issue if you want the cause looked at.
 | **Show Item Counts** | Off | Folders show how many items they hold. Every subfolder is listed for this, which slows down folders with many subfolders. |
 | **Show Folder Sizes** | Off | Folders, App Data included, show their size, measured in the background with the rows on screen first. Kept for ten minutes; pull down to measure again. Sorting by size uses them once every folder is measured. |
 | **Keep Data Before Restore** | On | Restoring an app or file backup first backs up what's there now, so a failed restore can be undone. Off: that backup is deleted once the restore succeeded. |
-| **Reopen Last Folder** | On | WQ Files starts in the folder you were in, once the startup check has passed. |
+| **Reopen Last Folder** | Off (on for installations from before 0.9.72) | WQ Files starts in the folder you were in, once the startup check has passed. |
 | **Check for Updates** | On | At most twice a day, downloads the public `source.json` from this repository and shows a note on the start screen when a newer version is out. This is the only connection WQ Files makes itself (Wi-Fi Sharing only listens while its screen is open); nothing about the device or its data is sent. Off: WQ Files stays fully offline. |
 | **New Design** | On | The start screen with container cards and Home, Apps, Clean and Backups tabs; Settings opens from the gear. Off: the classic design, one list with Containers, Tools and Settings. Takes effect right away. |
 | **App Store Icons** | Off | Fetches app icons from Apple; see [App names and icons](#app-names-and-icons). |
@@ -541,7 +561,7 @@ shown in place of the result. Two examples are in
 
 ## Themes
 
-**Settings → Theme** sets the colors of the new design: **Default**, **Custom Color** (pick one color, WQ Files derives the rest) or a theme you import. **Plain Background** works with all of them, and **Colored Cards** (on by default) tints the start screen's cards in the color of their icon. A theme also colors the Wi-Fi Sharing page.
+**Settings → Theme → Home** picks the start screen's layout: **Default** (glass cards), **Flow** (solid cards with wave lines; the default for new installations) or **Minimal**. An update keeps the layout that was in use. **Settings → Theme** also sets the colors of the new design: **Default**, **Custom Color** (pick one color, WQ Files derives the rest) or a theme you import. **Plain Background** works with all of them, and **Colored Cards** (on by default) tints the start screen's cards in the color of their icon. A theme also colors the Wi-Fi Sharing page.
 
 A theme is a small JSON file with the extension `.wqtheme`. Open one with WQ Files (share sheet or Files app) or use **Import Theme…**; **Export Current Colors…** writes the colors you use now as a starting point. WQ Files comes with the two themes in [`themes/`](themes) (Midnight and Sunset) built in; an imported theme with the same name replaces the built-in one.
 
@@ -631,9 +651,10 @@ and only change what you understand.
   patched worse_query there, so WQ Files recognizes these builds by their
   build number and uses hotd0g automatically, as on iOS 15 to 18; no setting
   needs changing. hotd0g needs a FileProvider carrier on iOS 27 (see
-  [Signing: hotd0g](#signing-hotd0g-ios-161718)). It hasn't been tested on
-  27.3 yet: if no folder opens, restart the device, and if it still fails,
-  please open an issue with the Log.
+  [Signing: hotd0g](#signing-hotd0g-ios-161718)). hotd0g's author reports it
+  unfixed in 27.3, and users report it working on 27.4 beta 1: if no folder
+  opens, restart the device, and if it still fails, please open an issue with
+  the Log.
 
 - **LiveContainer**: inside LiveContainer, iOS reports WQ Files' App Group as
   a stand-in folder in LiveContainer's own group, while access tokens are
@@ -755,6 +776,12 @@ https://raw.githubusercontent.com/kolbicz/WQFiles/main/source.json
 ```
 
 Or download `WQFiles.ipa` from [Releases](https://github.com/kolbicz/WQFiles/releases) and sign it yourself.
+With TrollStore or TrollStore Lite, install `WQFiles-trollstore.tipa` instead.
+
+**[Sideload WQ Files properly](docs/sideloading.md)** compares the tools
+(AltStore, SideStore, Impactor, Sideloadly, LiveContainer, certificate
+signers, Signulous, TrollStore) and covers every signing problem reported so
+far.
 
 **Install from FlekSt0re** opens WQ Files on [FlekStore](https://flekstore.com/WQFiles).
 
@@ -841,6 +868,16 @@ The Shortcuts actions are App Intents, which exist in Swift only:
 `appintentsmetadataprocessor` writes the `Metadata.appintents` folder the
 Shortcuts app reads, so the build needs a full Xcode, not only the Command
 Line Tools. The build fails if an action is missing from that metadata.
+
+iOS 27 goes by the SDK the binary names
+([#111](https://github.com/kolbicz/WQFiles/pull/111)). On the iPhone Duo's
+open screen an app built with SDK 26 runs in a phone-sized window with black
+bars, one built with SDK 27.0 still leaves a strip on the right for the status
+bar, and only SDK 27.1 or later fills the screen. Built with an older Xcode,
+`build.sh` therefore stamps SDK 27.1 into the binary after linking
+(`vtool -set-build-version`), keeping the iOS 15.0 minimum; iOS 15 to 18 don't
+read the stamp. With Xcode 27.1 or later nothing is stamped. The build fails if
+the finished binary names an older SDK.
 
 The deployment minimum is iOS 15.0. App Intents (iOS 16) are weak-linked, and
 the Swift object links the toolchain's compatibility libraries for iOS 15. Builds first run the host regression suite,

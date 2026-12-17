@@ -77,8 +77,8 @@ NSArray<NSDictionary<NSString *, id> *> *WQMCPToolDefinitions(void)
             WQMCPTool(@"search_files", @"Search names recursively beneath a folder with a bounded depth, entry budget, and result count. Requires MCP read access.",
                 @{@"path": path, @"query": @{@"type": @"string", @"minLength": @1, @"maxLength": @256}, @"limit": @{@"type": @"integer", @"minimum": @1, @"maximum": @100}, @"max_depth": @{@"type": @"integer", @"minimum": @1, @"maximum": @32}}, @[@"path", @"query"]),
             WQMCPTool(@"list_cache_targets", @"List a bounded set of other apps' cache targets and report incomplete measurements. Requires MCP read access.", @{}, @[]),
-            WQMCPTool(@"stage_change", @"Stage a supported file or app-data operation. This never changes files; inspect the complete paginated manifest and approve in WQFiles.",
-                @{@"operation": @{@"type": @"string", @"enum": @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"delete", @"delete_tree", @"chmod", @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"purge_backup", @"restore_recently_deleted", @"create_archive"]},
+            WQMCPTool(@"stage_change", @"Stage a supported file or app-data operation. This never changes files. Small operations list the complete paginated manifest; large or open-ended operations use a clearly marked scope preview. A person must approve in WQFiles.",
+                @{@"operation": @{@"type": @"string", @"enum": @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"move", @"rename", @"delete", @"delete_tree", @"chmod", @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"backup_app", @"backup_group", @"restore_app_backup", @"purge_backup", @"restore_recently_deleted", @"create_archive", @"extract_archive"]},
                   @"path": path, @"source": path, @"destination": path, @"new_name": @{@"type": @"string", @"minLength": @1, @"maxLength": @255},
                   @"bundle_id": @{@"type": @"string", @"minLength": @1, @"maxLength": @255}, @"backup_path": path, @"original_path": path,
                   @"data_base64": @{@"type": @"string", @"maxLength": @1400000}, @"offset": @{@"type": @"integer", @"minimum": @0, @"maximum": @9007199254740991},
@@ -148,15 +148,21 @@ static BOOL WQMCPValidateToolArguments(NSString *name, NSDictionary *arguments, 
             @"write_file": @[@"operation", @"path", @"data_base64"],
             @"patch_file": @[@"operation", @"path", @"data_base64", @"offset"],
             @"copy": @[@"operation", @"source", @"destination"],
+            @"move": @[@"operation", @"source", @"destination"],
+            @"rename": @[@"operation", @"path", @"new_name", @"destination"],
             @"delete": @[@"operation", @"path"],
             @"delete_tree": @[@"operation", @"path"],
             @"chmod": @[@"operation", @"path", @"mode"],
             @"clean_app_caches": @[@"operation", @"bundle_id"],
             @"clean_all_caches": @[@"operation"],
             @"clear_app_data": @[@"operation", @"bundle_id"],
+            @"backup_app": @[@"operation", @"bundle_id"],
+            @"backup_group": @[@"operation", @"bundle_id"],
+            @"restore_app_backup": @[@"operation", @"backup_path"],
             @"purge_backup": @[@"operation", @"path"],
             @"restore_recently_deleted": @[@"operation", @"backup_path", @"original_path"],
-            @"create_archive": @[@"operation", @"path", @"source", @"destination"]
+            @"create_archive": @[@"operation", @"path", @"source", @"destination"],
+            @"extract_archive": @[@"operation", @"path", @"destination"]
         };
         NSSet *operationKeys = [NSSet setWithArray:allowedByOperation[operation] ?: @[]];
         for (NSString *key in arguments) if (![operationKeys containsObject:key])
@@ -164,11 +170,13 @@ static BOOL WQMCPValidateToolArguments(NSString *name, NSDictionary *arguments, 
         NSDictionary<NSString *, NSArray<NSString *> *> *requiredByOperation = @{
             @"create_file": @[@"path", @"data_base64"], @"create_folder": @[@"path"],
             @"write_file": @[@"path", @"data_base64"], @"patch_file": @[@"path", @"data_base64", @"offset"],
-            @"copy": @[@"source", @"destination"], @"delete": @[@"path"], @"delete_tree": @[@"path"],
+            @"copy": @[@"source", @"destination"], @"move": @[@"source", @"destination"],
+            @"rename": @[@"path"], @"delete": @[@"path"], @"delete_tree": @[@"path"],
             @"chmod": @[@"path", @"mode"], @"clean_app_caches": @[@"bundle_id"],
-            @"clear_app_data": @[@"bundle_id"],
+            @"clear_app_data": @[@"bundle_id"], @"backup_app": @[@"bundle_id"],
+            @"backup_group": @[@"bundle_id"], @"restore_app_backup": @[@"backup_path"],
             @"purge_backup": @[@"path"], @"restore_recently_deleted": @[@"backup_path", @"original_path"],
-            @"create_archive": @[@"destination"]
+            @"create_archive": @[@"destination"], @"extract_archive": @[@"path", @"destination"]
         };
         for (NSString *key in requiredByOperation[operation]) if (!arguments[key])
             return WQMCPFail(error, [NSString stringWithFormat:@"Missing required argument for %@: %@.", operation, key]);
@@ -604,8 +612,8 @@ static NSDictionary<NSString *, id> *WQMCPRemoteSummary(id raw)
 {
     NSMutableDictionary *summary = [raw isKindOfClass:NSDictionary.class] ? [raw mutableCopy] : [NSMutableDictionary new];
     NSArray *roots = [summary[@"roots"] isKindOfClass:NSArray.class] ? summary[@"roots"] : @[];
-    [summary removeObjectForKey:@"roots"];
     summary[@"root_count"] = @(roots.count);
+    if (![summary[@"approval_mode"] isEqual:@"scope"]) [summary removeObjectForKey:@"roots"];
     return [summary copy];
 }
 
@@ -647,9 +655,12 @@ static NSDictionary<NSString *, id> *WQMCPStage(NSDictionary<NSString *, id> *ar
     }
     WQMCPNotifyPendingApproval(request[@"id"]);
     NSDictionary *summary = WQMCPRemoteSummary(request[@"summary"]);
+    BOOL scope = [summary[@"approval_mode"] isEqual:@"scope"];
     return @{@"id": request[@"id"], @"operation": operation, @"status": @"pending",
              @"expires_at": request[@"expiresAt"], @"summary": summary,
-             @"approval": @"Open WQFiles and approve the complete manifest. MCP cannot approve this request."};
+             @"approval_mode": summary[@"approval_mode"] ?: @"full",
+             @"approval": scope ? @"Open WQFiles and approve the scope preview. MCP cannot approve this request."
+                                : @"Open WQFiles and approve the complete manifest. MCP cannot approve this request."};
 }
 
 static NSDictionary<NSString *, id> *WQMCPPreview(NSDictionary<NSString *, id> *arguments, NSError **error)
