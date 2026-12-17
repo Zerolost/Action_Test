@@ -36,6 +36,12 @@ NSDictionary<NSString *, NSString *> *wq_ls_group_folders(void) { return @{}; }
 BOOL wq_system_areas_reachable(void) { return NO; }
 NSString *_Nullable wq_app_group(void) { return nil; }
 BOOL wq_grant(NSString *path) { (void)path; return NO; }
+WQMeasureResult wq_measure_tree(NSString *dir, WQScanCancellation *cancellation, unsigned long long *bytes)
+{
+    (void)dir; (void)cancellation;
+    if (bytes) *bytes = 0;
+    return WQMeasureResultMissing;
+}
 BOOL wq_stat(NSString *path, struct stat *st)
 {
     memset(st, 0, sizeof(*st));
