@@ -1405,7 +1405,7 @@
 "Subfolders" = "Subfolder";
 "Search this folder and subfolders" = "Cari dalam folder ini dan subfolder";
 "MCP Server" = "Pelayan MCP";
-"%@ items · %@%@" = "%@ items · %@%@";
+"%lu items · %@%@" = "%lu items · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu items";
 "%lu waiting" = "%lu waiting";
 "All clients using the current token will lose access. The new token will be available to copy here." = "All clients using the current token will lose access. The new token will be available to copy here.";

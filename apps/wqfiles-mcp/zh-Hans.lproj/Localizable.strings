@@ -1405,7 +1405,7 @@
 "Subfolders" = "子文件夹";
 "Search this folder and subfolders" = "搜索此文件夹及子文件夹";
 "MCP Server" = "MCP 服务器";
-"%@ items · %@%@" = "%@ 项 · %@%@";
+"%lu items · %@%@" = "%lu 项 · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu 项";
 "%lu waiting" = "%lu 个待处理";
 "All clients using the current token will lose access. The new token will be available to copy here." = "使用当前令牌的所有客户端都将失去访问权限。新令牌可在此处复制。";

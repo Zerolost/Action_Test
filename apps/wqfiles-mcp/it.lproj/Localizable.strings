@@ -1401,7 +1401,7 @@
 "Subfolders" = "Sottocartelle";
 "Search this folder and subfolders" = "Cerca in questa cartella e nelle sottocartelle";
 "MCP Server" = "Server MCP";
-"%@ items · %@%@" = "%@ items · %@%@";
+"%lu items · %@%@" = "%lu items · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu items";
 "%lu waiting" = "%lu waiting";
 "All clients using the current token will lose access. The new token will be available to copy here." = "All clients using the current token will lose access. The new token will be available to copy here.";

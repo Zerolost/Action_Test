@@ -1405,7 +1405,7 @@
 "Subfolders" = "하위 폴더";
 "Search this folder and subfolders" = "이 폴더와 하위 폴더 검색";
 "MCP Server" = "MCP 서버";
-"%@ items · %@%@" = "%@ items · %@%@";
+"%lu items · %@%@" = "%lu items · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu items";
 "%lu waiting" = "%lu waiting";
 "All clients using the current token will lose access. The new token will be available to copy here." = "All clients using the current token will lose access. The new token will be available to copy here.";

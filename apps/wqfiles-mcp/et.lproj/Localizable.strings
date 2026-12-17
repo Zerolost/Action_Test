@@ -1405,7 +1405,7 @@
 "Subfolders" = "Alamkaustad";
 "Search this folder and subfolders" = "Otsi sellest kaustast ja alamkaustadest";
 "MCP Server" = "MCP-server";
-"%@ items · %@%@" = "%@ items · %@%@";
+"%lu items · %@%@" = "%lu items · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu items";
 "%lu waiting" = "%lu waiting";
 "All clients using the current token will lose access. The new token will be available to copy here." = "All clients using the current token will lose access. The new token will be available to copy here.";

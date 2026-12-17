@@ -1405,7 +1405,7 @@
 "Subfolders" = "துணைக் கோப்புறைகள்";
 "Search this folder and subfolders" = "இந்தக் கோப்புறையிலும் துணைக் கோப்புறைகளிலும் தேடு";
 "MCP Server" = "MCP சேவையகம்";
-"%@ items · %@%@" = "%@ items · %@%@";
+"%lu items · %@%@" = "%lu items · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu items";
 "%lu waiting" = "%lu waiting";
 "All clients using the current token will lose access. The new token will be available to copy here." = "All clients using the current token will lose access. The new token will be available to copy here.";

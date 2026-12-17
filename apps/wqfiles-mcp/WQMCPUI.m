@@ -491,7 +491,7 @@ static void WQMCPAlert(UIViewController *host, NSString *title, NSString *messag
                 NSString *owner = item[@"app_name"] ?: item[@"app_bundle_id"];
                 NSString *bundleID = item[@"app_bundle_id"];
                 NSString *ownerLabel = owner.length ? [NSString stringWithFormat:@" · %@%@", owner, bundleID.length && ![owner isEqual:bundleID] ? [NSString stringWithFormat:@" (%@)", bundleID] : @""] : @"";
-                content.secondaryText = WQLocalizedFormat(@"%@ items · %@%@", (unsigned long)[item[@"item_count"] unsignedIntegerValue],
+                content.secondaryText = WQLocalizedFormat(@"%lu items · %@%@", (unsigned long)[item[@"item_count"] unsignedIntegerValue],
                                                           WQMCPSize([item[@"bytes"] unsignedLongLongValue]), ownerLabel);
                 if (![item[@"complete"] boolValue]) content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", WQLocalized(@"Count is a lower bound; the folder is very large.")];
             } else {

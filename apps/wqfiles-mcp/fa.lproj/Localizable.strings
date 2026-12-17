@@ -1405,7 +1405,7 @@
 "Subfolders" = "زیرپوشه‌ها";
 "Search this folder and subfolders" = "جستجو در این پوشه و زیرپوشه‌ها";
 "MCP Server" = "سرور MCP";
-"%@ items · %@%@" = "%@ items · %@%@";
+"%lu items · %@%@" = "%lu items · %@%@";
 "%@ · %@ · %lu items" = "%@ · %@ · %lu items";
 "%lu waiting" = "%lu waiting";
 "All clients using the current token will lose access. The new token will be available to copy here." = "All clients using the current token will lose access. The new token will be available to copy here.";
