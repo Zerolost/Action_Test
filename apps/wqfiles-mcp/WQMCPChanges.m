@@ -108,6 +108,8 @@ static BOOL WQMCPAppendManifest(NSString *path, BOOL recursive, NSString *action
 {
   if (depth > WQMCPDepthLimit || items.count >= WQMCPTreeLimit)
     return WQMCPFail(error, @"The complete preview exceeds 50000 items or 128 directory levels. Narrow the operation.");
+  wq_grant(path);
+  if (depth == 0) wq_grant(path.stringByDeletingLastPathComponent);
   struct stat before;
   BOOL metadata = [path.lastPathComponent isEqual:kWQContainerMetadataName];
   if (!wq_stat(path, &before)) {
@@ -168,6 +170,7 @@ static BOOL WQMCPAddRoot(NSString *path, BOOL recursive, BOOL preserve, BOOL bac
 {
   if (!path || (!backupStorage && !WQMCPOrdinaryPath(path)) || !WQMCPAddAncestors(path, parents, error))
     return WQMCPFail(error, @"The selected path is invalid, protected, or has unsafe ancestry.");
+  wq_grant(path);
   struct stat st;
   if (!wq_stat(path, &st))
     return WQMCPFail(error, @"The selected path cannot be inspected.");
@@ -233,7 +236,7 @@ static BOOL WQMCPValidateParents(NSDictionary *parents, NSString **error)
 
 static BOOL WQMCPDeleting(NSString *operation)
 {
-  return [@[@"delete", @"delete_tree", @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"purge_backup"] containsObject:operation];
+  return [@[@"delete", @"delete_tree", @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"clear_group_data", @"purge_backup"] containsObject:operation];
 }
 
 static BOOL WQMCPPermissions(NSString *operation, NSString **error)
@@ -287,7 +290,10 @@ static BOOL WQMCPAddCaches(NSString *bundleID, NSMutableArray *roots, NSMutableD
     if (!identifier.length || [path isEqual:home] || [identifier isEqual:NSBundle.mainBundle.bundleIdentifier] ||
         (bundleID && ![identifier isEqual:bundleID]) || [seen containsObject:path]) continue;
     NSDictionary *container = WQMCPContainer(path, identifier);
-    if (!container) return WQMCPFail(error, @"A selected app container cannot be verified; no partial cleanup was queued.");
+    if (!container) {
+      if (bundleID) return WQMCPFail(error, @"A selected app container cannot be verified; no partial cleanup was queued.");
+      continue;
+    }
     [seen addObject:path];
     [containers addObject:container];
     NSMutableArray *relativePaths = [NSMutableArray arrayWithArray:@[@"Library/Caches", @"tmp"]];
@@ -492,7 +498,7 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
   if (![arguments isKindOfClass:NSDictionary.class]) { WQMCPFail(error, @"Change arguments must be an object."); return nil; }
   NSString *operation = [arguments[@"operation"] isKindOfClass:NSString.class] ? arguments[@"operation"] : @"";
   NSArray *supported = @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"move", @"rename", @"delete", @"delete_tree", @"chmod",
-    @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"backup_app", @"backup_group", @"restore_app_backup",
+    @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"clear_group_data", @"backup_app", @"backup_group", @"restore_app_backup",
     @"purge_backup", @"restore_recently_deleted", @"create_archive", @"extract_archive"];
   if (![supported containsObject:operation]) {
     WQMCPFail(error, @"Unsupported change operation.");
@@ -512,8 +518,9 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
       WQMCPFail(error, @"clean_app_caches requires a valid bundle_id; use clean_all_caches explicitly for all apps."); return nil;
     }
     if (!WQMCPAddCaches([operation isEqual:@"clean_all_caches"] ? nil : bundleID, roots, parents, containers, error)) return nil;
-  } else if ([@[@"backup_app", @"backup_group", @"clear_app_data"] containsObject:operation]) {
-    BOOL group = [operation isEqual:@"backup_group"];
+  } else if ([@[@"backup_app", @"backup_group", @"clear_app_data", @"clear_group_data"] containsObject:operation]) {
+    BOOL clear = [operation isEqual:@"clear_app_data"] || [operation isEqual:@"clear_group_data"];
+    BOOL group = [operation isEqual:@"backup_group"] || [operation isEqual:@"clear_group_data"];
     NSDictionary *container = WQMCPFindContainer(bundleID, group, error);
     if (!container) return nil;
     [containers addObject:container];
@@ -522,10 +529,10 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
     args[@"container_identity"] = container[@"identity"];
     NSString *root = container[@"container"];
     if (group) {
-      if (!WQMCPAddRoot(root, YES, YES, NO, @"read", roots, parents, error)) return nil;
+      if (!WQMCPAddRoot(root, YES, YES, NO, clear ? @"delete" : @"read", roots, parents, error)) return nil;
     } else {
       if (!WQMCPAddRoot(root, NO, YES, NO, @"precondition", roots, parents, error)) return nil;
-      NSArray *parts = [operation isEqual:@"clear_app_data"] ? @[@"Documents", @"Library", @"tmp"] : @[@"Documents", @"Library"];
+      NSArray *parts = clear ? @[@"Documents", @"Library", @"tmp"] : @[@"Documents", @"Library"];
       for (NSString *part in parts) {
         NSString *target = [root stringByAppendingPathComponent:part];
         struct stat st;
@@ -534,7 +541,7 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
           continue;
         }
         if (!S_ISDIR(st.st_mode) || !WQMCPAddRoot(target, YES, YES, NO,
-            [operation isEqual:@"clear_app_data"] ? @"delete" : @"read", roots, parents, error)) return nil;
+            clear ? @"delete" : @"read", roots, parents, error)) return nil;
       }
     }
   } else if ([operation isEqual:@"restore_app_backup"]) {
@@ -724,7 +731,7 @@ NSDictionary<NSString *, id> *WQMCPStageChange(NSDictionary<NSString *, id> *arg
   (void)exactBytes;
   summary[@"operation"] = operation;
   summary[@"destinations"] = absent;
-  summary[@"contains_unrecoverable_deletion"] = @([operation isEqual:@"clean_app_caches"] || [operation isEqual:@"clean_all_caches"] || [operation isEqual:@"clear_app_data"] || [operation isEqual:@"purge_backup"]);
+  summary[@"contains_unrecoverable_deletion"] = @([operation isEqual:@"clean_app_caches"] || [operation isEqual:@"clean_all_caches"] || [operation isEqual:@"clear_app_data"] || [operation isEqual:@"clear_group_data"] || [operation isEqual:@"purge_backup"]);
   NSDictionary *request = [WQMCPStore() stageOperation:operation arguments:args manifest:manifest summary:summary error:error];
   if (!request && error && !*error) *error = @"The approval request could not be saved.";
   return request;
@@ -1270,12 +1277,12 @@ static NSDictionary *WQMCPRun(NSDictionary *request, NSString **error)
       }
       changed++;
     }
-  } else if ([operation isEqual:@"clear_app_data"]) {
+  } else if ([operation isEqual:@"clear_app_data"] || [operation isEqual:@"clear_group_data"]) {
     if (scopeMode) {
       NSDictionary *result = wq_mcp_execute_app_operation(operation, args, &fileError);
       if (result) return result;
     } else {
-      NSDictionary *container = [args[@"containers"] firstObject];
+      NSDictionary *container = [operation isEqual:@"clear_group_data"] ? nil : [args[@"containers"] firstObject];
       ok = YES;
       for (NSDictionary *root in args[@"roots"]) {
         if (![root[@"action"] isEqual:@"delete"]) continue;

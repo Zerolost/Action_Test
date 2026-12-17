@@ -72,13 +72,15 @@ NSArray<NSDictionary<NSString *, id> *> *WQMCPToolDefinitions(void)
                 @{@"path": path, @"max_bytes": @{@"type": @"integer", @"minimum": @1, @"maximum": @(WQMCPTextMaximum)}}, @[@"path"]),
             WQMCPTool(@"read_file_range", @"Read a byte range from a regular file, up to 1 MiB. Requires MCP read access.",
                 @{@"path": path, @"offset": offset, @"length": @{@"type": @"integer", @"minimum": @1, @"maximum": @(WQMCPTextMaximum)}}, @[@"path", @"offset", @"length"]),
-            WQMCPTool(@"measure_tree", @"Measure regular-file bytes under a folder and report incomplete access. Requires MCP read access.",
+            WQMCPTool(@"measure_tree", @"Measure regular-file bytes under a folder with the fast bulk reader and report incomplete access. Requires MCP read access.",
                 @{@"path": path}, @[@"path"]),
+            WQMCPTool(@"scan_storage", @"Measure every discovered app, extension and App Group container in one pass and return the largest first with pagination. Requires MCP read access.",
+                @{@"offset": offset, @"limit": limit}, @[]),
             WQMCPTool(@"search_files", @"Search names recursively beneath a folder with a bounded depth, entry budget, and result count. Requires MCP read access.",
-                @{@"path": path, @"query": @{@"type": @"string", @"minLength": @1, @"maxLength": @256}, @"limit": @{@"type": @"integer", @"minimum": @1, @"maximum": @100}, @"max_depth": @{@"type": @"integer", @"minimum": @1, @"maximum": @32}}, @[@"path", @"query"]),
+                @{@"path": path, @"query": @{@"type": @"string", @"minLength": @1, @"maxLength": @256}, @"limit": @{@"type": @"integer", @"minimum": @1, @"maximum": @1000}, @"max_depth": @{@"type": @"integer", @"minimum": @1, @"maximum": @128}}, @[@"path", @"query"]),
             WQMCPTool(@"list_cache_targets", @"List a bounded set of other apps' cache targets and report incomplete measurements. Requires MCP read access.", @{}, @[]),
             WQMCPTool(@"stage_change", @"Stage a supported file or app-data operation. This never changes files. Small operations list the complete paginated manifest; large or open-ended operations use a clearly marked scope preview. A person must approve in WQFiles.",
-                @{@"operation": @{@"type": @"string", @"enum": @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"move", @"rename", @"delete", @"delete_tree", @"chmod", @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"backup_app", @"backup_group", @"restore_app_backup", @"purge_backup", @"restore_recently_deleted", @"create_archive", @"extract_archive"]},
+                @{@"operation": @{@"type": @"string", @"enum": @[@"create_file", @"create_folder", @"write_file", @"patch_file", @"copy", @"move", @"rename", @"delete", @"delete_tree", @"chmod", @"clean_app_caches", @"clean_all_caches", @"clear_app_data", @"backup_app", @"backup_group", @"restore_app_backup", @"purge_backup", @"restore_recently_deleted", @"create_archive", @"extract_archive", @"clear_group_data"]},
                   @"path": path, @"source": path, @"destination": path, @"new_name": @{@"type": @"string", @"minLength": @1, @"maxLength": @255},
                   @"bundle_id": @{@"type": @"string", @"minLength": @1, @"maxLength": @255}, @"backup_path": path, @"original_path": path,
                   @"data_base64": @{@"type": @"string", @"maxLength": @1400000}, @"offset": @{@"type": @"integer", @"minimum": @0, @"maximum": @9007199254740991},
@@ -156,6 +158,7 @@ static BOOL WQMCPValidateToolArguments(NSString *name, NSDictionary *arguments, 
             @"clean_app_caches": @[@"operation", @"bundle_id"],
             @"clean_all_caches": @[@"operation"],
             @"clear_app_data": @[@"operation", @"bundle_id"],
+            @"clear_group_data": @[@"operation", @"bundle_id"],
             @"backup_app": @[@"operation", @"bundle_id"],
             @"backup_group": @[@"operation", @"bundle_id"],
             @"restore_app_backup": @[@"operation", @"backup_path"],
@@ -173,7 +176,7 @@ static BOOL WQMCPValidateToolArguments(NSString *name, NSDictionary *arguments, 
             @"copy": @[@"source", @"destination"], @"move": @[@"source", @"destination"],
             @"rename": @[@"path"], @"delete": @[@"path"], @"delete_tree": @[@"path"],
             @"chmod": @[@"path", @"mode"], @"clean_app_caches": @[@"bundle_id"],
-            @"clear_app_data": @[@"bundle_id"], @"backup_app": @[@"bundle_id"],
+            @"clear_app_data": @[@"bundle_id"], @"clear_group_data": @[@"bundle_id"], @"backup_app": @[@"bundle_id"],
             @"backup_group": @[@"bundle_id"], @"restore_app_backup": @[@"backup_path"],
             @"purge_backup": @[@"path"], @"restore_recently_deleted": @[@"backup_path", @"original_path"],
             @"create_archive": @[@"destination"], @"extract_archive": @[@"path", @"destination"]
@@ -331,7 +334,6 @@ static NSDictionary<NSString *, id> *WQMCPListContainers(NSError **error)
     NSUInteger appCount = 0;
     BOOL truncated = NO;
     for (NSString *container in containers) {
-        if (appCount >= 500) { truncated = YES; break; }
         NSString *canonical = WQMCPResolvedPath(container);
         if (WQMCPPathIsOrBelow(canonical, ownHome)) continue;
         NSString *bundleID = wq_container_label(container);
@@ -342,7 +344,6 @@ static NSDictionary<NSString *, id> *WQMCPListContainers(NSError **error)
     NSMutableDictionary<NSString *, NSString *> *groups = [wq_ls_group_folders() mutableCopy];
     NSUInteger groupCount = 0;
     for (NSString *path in groups) {
-        if (groupCount >= 500) { truncated = YES; break; }
         struct stat st = {0};
         if (!wq_stat(path, &st) || !S_ISDIR(st.st_mode) || WQMCPIsSensitivePath(path)) continue;
         NSString *identifier = groups[path];
@@ -449,7 +450,17 @@ static NSDictionary<NSString *, id> *WQMCPReadRange(NSDictionary<NSString *, id>
              @"data_base64": [data base64EncodedStringWithOptions:0], @"bytes_returned": @(data.length)};
 }
 
-static NSDictionary<NSString *, id> *WQMCPBoundedMeasure(NSString *root, NSUInteger budget)
+static BOOL WQMCPRootTouchesSensitive(NSString *path)
+{
+    NSString *resolved = WQMCPResolvedPath(path);
+    for (NSString *sensitive in WQMCPSensitiveRoots()) {
+        NSString *root = WQMCPResolvedPath(sensitive);
+        if (WQMCPPathIsOrBelow(resolved, root) || WQMCPPathIsOrBelow(root, resolved)) return YES;
+    }
+    return NO;
+}
+
+static NSDictionary<NSString *, id> *WQMCPManualBoundedMeasure(NSString *root, NSUInteger budget)
 {
     struct stat rootStat = {0};
     if (!wq_stat(root, &rootStat)) {
@@ -497,6 +508,17 @@ static NSDictionary<NSString *, id> *WQMCPBoundedMeasure(NSString *root, NSUInte
     return @{@"bytes": @(bytes), @"complete": @(complete), @"state": complete ? @"known" : @"limited", @"entries_examined": @(examined)};
 }
 
+static NSDictionary<NSString *, id> *WQMCPBoundedMeasure(NSString *root, NSUInteger budget)
+{
+    if (WQMCPRootTouchesSensitive(root)) return WQMCPManualBoundedMeasure(root, budget);
+    unsigned long long bytes = 0;
+    wq_grant(root);
+    WQMeasureResult state = wq_measure_tree(root, nil, &bytes);
+    BOOL complete = state == WQMeasureResultKnown;
+    NSString *label = state == WQMeasureResultKnown ? @"known" : state == WQMeasureResultMissing ? @"missing" : @"limited";
+    return @{@"bytes": @(bytes), @"complete": @(complete), @"state": label, @"entries_examined": @0};
+}
+
 static NSDictionary<NSString *, id> *WQMCPMeasure(NSDictionary<NSString *, id> *arguments, NSError **error)
 {
     if (!WQMCPRequireRead(error)) return nil;
@@ -505,6 +527,42 @@ static NSDictionary<NSString *, id> *WQMCPMeasure(NSDictionary<NSString *, id> *
     NSMutableDictionary *result = [WQMCPBoundedMeasure(path, 10000) mutableCopy];
     result[@"path"] = path;
     return result;
+}
+
+static NSDictionary<NSString *, id> *WQMCPStorageScan(NSDictionary<NSString *, id> *arguments, NSError **error)
+{
+    if (!WQMCPRequireRead(error)) return nil;
+    NSDictionary *listed = WQMCPListContainers(error);
+    if (!listed) return nil;
+    NSArray<NSDictionary<NSString *, id> *> *containers = listed[@"containers"] ?: @[];
+    NSMutableArray<NSDictionary<NSString *, id> *> *rows = [NSMutableArray arrayWithCapacity:containers.count];
+    unsigned long long totalBytes = 0;
+    BOOL allComplete = YES;
+    for (NSDictionary *entry in containers) {
+        NSString *path = entry[@"path"];
+        if (![path isKindOfClass:NSString.class]) continue;
+        struct stat st = {0};
+        if (!wq_stat(path, &st) || !S_ISDIR(st.st_mode)) continue;
+        unsigned long long bytes = 0;
+        WQMeasureResult state = wq_measure_tree(path, nil, &bytes);
+        BOOL complete = state == WQMeasureResultKnown;
+        if (!complete) allComplete = NO;
+        if (ULLONG_MAX - totalBytes < bytes) totalBytes = ULLONG_MAX; else totalBytes += bytes;
+        [rows addObject:@{@"path": path, @"kind": entry[@"kind"] ?: @"container", @"bundle_id": entry[@"bundle_id"] ?: @"unknown",
+            @"name": entry[@"name"] ?: entry[@"bundle_id"] ?: path.lastPathComponent, @"bytes": @(bytes),
+            @"complete": @(complete), @"state": state == WQMeasureResultKnown ? @"known" : state == WQMeasureResultMissing ? @"missing" : @"limited"}];
+    }
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        unsigned long long ab = [a[@"bytes"] unsignedLongLongValue], bb = [b[@"bytes"] unsignedLongLongValue];
+        if (ab != bb) return ab > bb ? NSOrderedAscending : NSOrderedDescending;
+        return [a[@"path"] compare:b[@"path"]];
+    }];
+    NSUInteger offset = MIN([arguments[@"offset"] unsignedIntegerValue], rows.count);
+    NSUInteger limit = MIN(WQMCPPageMaximum, MAX(1, [arguments[@"limit"] unsignedIntegerValue] ?: 100));
+    NSUInteger count = MIN(limit, rows.count - offset);
+    NSArray *page = [rows subarrayWithRange:NSMakeRange(offset, count)];
+    return @{@"items": page, @"total_containers": @(rows.count), @"offset": @(offset), @"has_more": @(offset + count < rows.count),
+             @"total_bytes": @(totalBytes), @"complete": @(allComplete), @"truncated": @NO};
 }
 
 static NSDictionary<NSString *, id> *WQMCPSearch(NSDictionary<NSString *, id> *arguments, NSError **error)
@@ -518,10 +576,10 @@ static NSDictionary<NSString *, id> *WQMCPSearch(NSDictionary<NSString *, id> *a
         return nil;
     }
     NSString *query = [rawQuery lowercaseString];
-    NSUInteger limit = MIN(100, [arguments[@"limit"] unsignedIntegerValue] ?: 100);
-    NSUInteger maxDepth = MIN(32, [arguments[@"max_depth"] unsignedIntegerValue] ?: 16);
-    NSUInteger const entryBudget = 10000;
-    NSUInteger const directoryBudget = 2000;
+    NSUInteger limit = MIN(1000, [arguments[@"limit"] unsignedIntegerValue] ?: 100);
+    NSUInteger maxDepth = MIN(128, [arguments[@"max_depth"] unsignedIntegerValue] ?: 16);
+    NSUInteger const entryBudget = 200000;
+    NSUInteger const directoryBudget = 50000;
     NSMutableArray<NSDictionary<NSString *, id> *> *results = [NSMutableArray new];
     NSMutableArray<NSDictionary<NSString *, id> *> *queue = [NSMutableArray arrayWithObject:@{@"path": root, @"depth": @0}];
     NSMutableSet<NSString *> *visited = [NSMutableSet new];
@@ -569,8 +627,8 @@ static NSDictionary<NSString *, id> *WQMCPListCacheTargets(NSError **error)
         return nil;
     }
     NSString *ownHome = WQMCPResolvedPath(NSHomeDirectory());
-    NSUInteger const containerBudget = 100;
-    NSUInteger const targetBudget = 200;
+    NSUInteger const containerBudget = NSUIntegerMax;
+    NSUInteger const targetBudget = 2000;
     NSMutableArray *targets = [NSMutableArray new];
     NSUInteger limited = 0, scannedContainers = 0;
     unsigned long long total = 0;
@@ -641,7 +699,7 @@ static NSDictionary<NSString *, id> *WQMCPStage(NSDictionary<NSString *, id> *ar
     BOOL targetsOwnApp = ownBundleID.length && ([arguments[@"bundle_id"] isEqualToString:ownBundleID] ||
         ([operation isEqualToString:@"restore_app_backup"] &&
          [[arguments[@"backup_path"] stringByDeletingLastPathComponent].lastPathComponent isEqualToString:ownBundleID]));
-    BOOL targetsOwnGroup = ownGroupID.length && ([operation isEqualToString:@"backup_group"] &&
+    BOOL targetsOwnGroup = ownGroupID.length && ([@[@"backup_group", @"clear_group_data"] containsObject:operation] &&
         [arguments[@"bundle_id"] isEqualToString:ownGroupID]);
     if (targetsOwnApp || targetsOwnGroup) {
         WQMCPFail(error, @"MCP cannot stage operations against WQFiles' own app or App Group container.");
@@ -720,6 +778,7 @@ NSDictionary<NSString *, id> *WQMCPHandleTool(NSString *name, NSDictionary<NSStr
         else if ([name isEqualToString:@"read_file"]) result = WQMCPReadFile(arguments, outError);
         else if ([name isEqualToString:@"read_file_range"]) result = WQMCPReadRange(arguments, outError);
         else if ([name isEqualToString:@"measure_tree"]) result = WQMCPMeasure(arguments, outError);
+        else if ([name isEqualToString:@"scan_storage"]) result = WQMCPStorageScan(arguments, outError);
         else if ([name isEqualToString:@"search_files"]) result = WQMCPSearch(arguments, outError);
         else if ([name isEqualToString:@"list_cache_targets"]) result = WQMCPListCacheTargets(outError);
         else if ([name isEqualToString:@"stage_change"]) result = WQMCPStage(arguments, outError);

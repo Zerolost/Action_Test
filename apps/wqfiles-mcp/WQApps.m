@@ -3720,6 +3720,29 @@ NSDictionary<NSString *, id> *wq_mcp_execute_app_operation(NSString *operation, 
         }
         return wq_mcp_app_result(backup, 0);
     }
+    if ([operation isEqualToString:@"clear_group_data"]) {
+        if (!wq_deleting_allowed()) {
+            if (errorText) *errorText = WQLocalized(@"Turn on Allow Deleting on the start screen of WQ Files to delete, clear or clean.");
+            return nil;
+        }
+        if (!WQAppsSupportIsGroupID(bundleID)) {
+            if (errorText) *errorText = @"clear_group_data requires a valid App Group identifier.";
+            return nil;
+        }
+        dev_t device = 0;
+        ino_t inode = 0;
+        NSString *container = wq_shortcut_group_folder(bundleID, &device, &inode, &error);
+        if (!container || !wq_validate_container(container, bundleID, device, inode, &error)) {
+            if (errorText) *errorText = error ?: @"The App Group container changed after the preview.";
+            return nil;
+        }
+        unsigned long long freed = 0;
+        if (!wq_purge_contents_keeping_metadata(container, &freed)) {
+            if (errorText) *errorText = error ?: @"The App Group data could not be cleared completely.";
+            return nil;
+        }
+        return wq_mcp_app_result(container, freed);
+    }
     if ([operation isEqualToString:@"clear_app_data"]) {
         if (!wq_deleting_allowed()) {
             if (errorText) *errorText = WQLocalized(@"Turn on Allow Deleting on the start screen of WQ Files to delete, clear or clean.");
